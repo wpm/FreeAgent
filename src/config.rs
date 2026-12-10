@@ -48,7 +48,7 @@ impl Config {
     }
 
     /// An environment holding the configured agents, ready to start.
-    pub fn environment(&self, log: impl Write + Send + 'static) -> anyhow::Result<Environment> {
+    pub fn environment(&self, log: impl Write + 'static) -> anyhow::Result<Environment> {
         let mut env = Environment::new(log);
         for (name, agent) in &self.agents {
             let built = scenarios::build(&agent.kind)

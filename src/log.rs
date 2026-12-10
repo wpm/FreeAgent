@@ -1,12 +1,11 @@
-//! The run log: one JSON object per line, written by its own thread so that
-//! agents never wait on the disk.
+//! The run log: one JSON object per line.
 
-use std::io::Write;
-use std::thread::JoinHandle;
+use std::cell::RefCell;
+use std::io::{self, BufWriter, Write};
+use std::time::SystemTime;
 
 use serde::Serialize;
 use serde_json::Value;
-use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use uuid::Uuid;
 
 use crate::Message;
@@ -44,47 +43,47 @@ struct Line<'a> {
     event: &'a Event,
 }
 
-enum Command {
-    Write(String, Event),
-    Close,
-}
-
-#[derive(Clone)]
+/// Writes events as they happen, on the run's one thread. The first write
+/// error is kept, later events are dropped, and [`finish`](Self::finish)
+/// reports it.
 pub(crate) struct Logger {
-    tx: UnboundedSender<Command>,
+    run: Uuid,
+    out: RefCell<BufWriter<Box<dyn Write>>>,
+    failed: RefCell<Option<io::Error>>,
 }
 
 impl Logger {
-    pub(crate) fn event(&self, event: Event) {
-        let time = humantime::format_rfc3339_micros(std::time::SystemTime::now()).to_string();
-        // After close, events are dropped: the run is over.
-        let _ = self.tx.send(Command::Write(time, event));
-    }
-
-    /// Stops the writer after everything logged so far.
-    pub(crate) fn close(&self) {
-        let _ = self.tx.send(Command::Close);
-    }
-}
-
-/// Starts the writer thread, which ends once it has written and flushed
-/// everything logged before [`Logger::close`].
-pub(crate) fn spawn(
-    run: Uuid,
-    mut out: Box<dyn Write + Send>,
-) -> (Logger, JoinHandle<std::io::Result<()>>) {
-    let (tx, mut rx) = unbounded_channel();
-    let thread = std::thread::spawn(move || {
-        while let Some(Command::Write(time, event)) = rx.blocking_recv() {
-            let line = Line {
-                time,
-                run,
-                event: &event,
-            };
-            serde_json::to_writer(&mut out, &line)?;
-            out.write_all(b"\n")?;
+    pub(crate) fn new(run: Uuid, out: Box<dyn Write>) -> Self {
+        Logger {
+            run,
+            out: RefCell::new(BufWriter::new(out)),
+            failed: RefCell::new(None),
         }
-        out.flush()
-    });
-    (Logger { tx }, thread)
+    }
+
+    pub(crate) fn event(&self, event: Event) {
+        if self.failed.borrow().is_some() {
+            return;
+        }
+        let line = Line {
+            time: humantime::format_rfc3339_micros(SystemTime::now()).to_string(),
+            run: self.run,
+            event: &event,
+        };
+        let mut out = self.out.borrow_mut();
+        let written = serde_json::to_writer(&mut *out, &line)
+            .map_err(io::Error::from)
+            .and_then(|()| out.write_all(b"\n"));
+        if let Err(e) = written {
+            *self.failed.borrow_mut() = Some(e);
+        }
+    }
+
+    /// Flushes the log, reporting the first error writing it.
+    pub(crate) fn finish(self) -> io::Result<()> {
+        match self.failed.into_inner() {
+            Some(e) => Err(e),
+            None => self.out.into_inner().flush(),
+        }
+    }
 }

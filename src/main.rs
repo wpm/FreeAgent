@@ -1,5 +1,5 @@
 use std::fs::File;
-use std::io::{BufWriter, Write};
+use std::io::Write;
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
@@ -33,8 +33,8 @@ async fn main() -> anyhow::Result<()> {
     match Cli::parse().command {
         Command::Run { config, log } => {
             let config = Config::load(&config)?;
-            let out: Box<dyn Write + Send> = match log {
-                Some(path) => Box::new(BufWriter::new(File::create(path)?)),
+            let out: Box<dyn Write> = match log {
+                Some(path) => Box::new(File::create(path)?),
                 None => Box::new(std::io::stdout()),
             };
             let env = config.environment(out)?;

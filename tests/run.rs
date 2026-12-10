@@ -180,3 +180,27 @@ fn unknown_kinds_and_fields_are_refused() {
     assert!(bad_kind.environment(Buffer::default()).is_err());
     assert!(Config::from_yaml("agents: { a: { kind: adder, colour: red } }").is_err());
 }
+
+/// A log destination that refuses every write.
+struct Broken;
+
+impl Write for Broken {
+    fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+        Err(std::io::Error::other("disk full"))
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_log_that_cannot_be_written_fails_the_run() {
+    let config = Config::from_yaml(include_str!("../examples/arithmetic.yaml")).unwrap();
+    let error = config
+        .environment(Broken)
+        .unwrap()
+        .start()
+        .await
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("disk full"));
+}

@@ -41,20 +41,18 @@ pub trait Agent {
 /// Each agent has one context for the whole run, which every handler call
 /// borrows, so its message counter is shared by all of that agent's calls
 /// in flight and message ids never repeat.
-pub struct Context {
+pub struct Context<'run> {
     name: String,
     sent: Cell<u64>,
-    run: RunServices,
+    run: &'run RunServices,
 }
 
-#[derive(Clone)]
 pub(crate) struct Mailbox {
     pub(crate) received: UnboundedSender<Message>,
     pub(crate) thoughts: UnboundedSender<Message>,
 }
 
-/// What every context in a run reaches. Each context has its own copy.
-#[derive(Clone)]
+/// What every context in a run reaches. The run owns it; contexts borrow it.
 pub(crate) struct RunServices {
     pub(crate) mailboxes: HashMap<String, Mailbox>,
     pub(crate) logger: Logger,
@@ -78,8 +76,8 @@ impl RunServices {
     }
 }
 
-impl Context {
-    pub(crate) fn new(name: &str, run: RunServices) -> Self {
+impl<'run> Context<'run> {
+    pub(crate) fn new(name: &str, run: &'run RunServices) -> Self {
         Context {
             name: name.to_owned(),
             sent: Cell::new(0),

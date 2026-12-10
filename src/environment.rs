@@ -1,7 +1,7 @@
 use std::collections::HashMap;
-use std::io::{self, Write};
+use std::io::Write;
 
-use anyhow::{anyhow, bail};
+use anyhow::bail;
 use futures::StreamExt;
 use futures::stream::{FuturesUnordered, SelectAll};
 use serde_json::Value;
@@ -11,7 +11,7 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::agent::{Mailbox, RunServices};
-use crate::log::{self, Event, Logger};
+use crate::log::{Event, Logger};
 use crate::{Agent, Context, Message};
 
 struct Entry {
@@ -28,20 +28,18 @@ pub struct Environment {
     run: Uuid,
     entries: Vec<Entry>,
     logger: Logger,
-    writer: std::thread::JoinHandle<io::Result<()>>,
     outside: CancellationToken,
 }
 
 impl Environment {
     /// A new environment that writes its JSONL log to `log`.
-    pub fn new(log: impl Write + Send + 'static) -> Self {
+    pub fn new(log: impl Write + 'static) -> Self {
         let run = Uuid::new_v4();
-        let (logger, writer) = log::spawn(run, Box::new(log));
+        let logger = Logger::new(run, Box::new(log));
         Environment {
             run,
             entries: Vec::new(),
             logger,
-            writer,
             outside: CancellationToken::new(),
         }
     }
@@ -108,15 +106,15 @@ impl Environment {
         }
         let run = RunServices {
             mailboxes,
-            logger: self.logger.clone(),
+            logger: self.logger,
             stopped: CancellationToken::new(),
         };
         let contexts: Vec<Context> = agents
             .iter()
-            .map(|(name, _)| Context::new(name, run.clone()))
+            .map(|(name, _)| Context::new(name, &run))
             .collect();
 
-        self.logger.event(Event::Start);
+        run.logger.event(Event::Start);
         for (ctx, inception) in contexts.iter().zip(inceptions) {
             for thought in inception {
                 // Cannot fail: the name is the agent's own.
@@ -141,7 +139,7 @@ impl Environment {
                         }
                         let agent = &agents[i].0;
                         let error = format!("{e:#}");
-                        self.logger.event(Event::Error { agent: agent.clone(), id: id.clone(), error });
+                        run.logger.event(Event::Error { agent: agent.clone(), id: id.clone(), error });
                         run.stop(None);
                         break Err(e.context(format!("{agent} failed handling {id}")));
                     }
@@ -154,7 +152,7 @@ impl Environment {
                     let (name, agent) = &agents[i];
                     let ctx = &contexts[i];
                     let id = message.id.clone();
-                    self.logger.event(Event::Deliver { agent: name.clone(), id: id.clone() });
+                    run.logger.event(Event::Deliver { agent: name.clone(), id: id.clone() });
                     in_flight.push(async move { (i, id, agent.handle(message, ctx).await) });
                 }
             }
@@ -163,13 +161,8 @@ impl Environment {
         // messages, then flush the log.
         drop(in_flight);
         drop(queues);
-        self.logger.close();
-        // Waiting on the writer thread through `spawn_blocking` also tells a
-        // paused test clock that work is still going on.
-        let writer = self.writer;
-        tokio::task::spawn_blocking(move || writer.join())
-            .await?
-            .map_err(|_| anyhow!("the log writer panicked"))??;
+        drop(contexts);
+        run.logger.finish()?;
         result
     }
 }
