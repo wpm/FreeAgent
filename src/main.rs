@@ -27,7 +27,8 @@ enum Command {
     },
 }
 
-#[tokio::main]
+// Agents run concurrently on one thread; see `Environment::start`.
+#[tokio::main(flavor = "current_thread")]
 async fn main() -> anyhow::Result<()> {
     match Cli::parse().command {
         Command::Run { config, log } => {
@@ -36,14 +37,14 @@ async fn main() -> anyhow::Result<()> {
                 Some(path) => Box::new(BufWriter::new(File::create(path)?)),
                 None => Box::new(std::io::stdout()),
             };
-            let running = config.environment(out)?.start();
-            let stopper = running.stopper();
+            let env = config.environment(out)?;
+            let stopper = env.stopper();
             tokio::spawn(async move {
                 if tokio::signal::ctrl_c().await.is_ok() {
                     stopper.stop();
                 }
             });
-            running.wait().await
+            env.start().await
         }
     }
 }

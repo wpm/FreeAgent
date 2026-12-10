@@ -53,7 +53,7 @@ impl Config {
         for (name, agent) in &self.agents {
             let built = scenarios::build(&agent.kind)
                 .with_context(|| format!("building agent {name:?}"))?;
-            env.add_shared(name.clone(), built, agent.thoughts.clone())?;
+            env.add(name.clone(), built, agent.thoughts.clone())?;
         }
         Ok(env)
     }

@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::io::Write;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -44,7 +45,6 @@ async fn arithmetic_asks_answers_and_stops() {
         .environment(log.clone())
         .unwrap()
         .start()
-        .wait()
         .await
         .unwrap();
 
@@ -74,7 +74,7 @@ async fn arithmetic_asks_answers_and_stops() {
 /// at a time, the first would wait forever.
 struct Pair(Barrier);
 
-#[async_trait]
+#[async_trait(?Send)]
 impl Agent for Pair {
     async fn handle(&self, _: Message, ctx: &Context) -> anyhow::Result<()> {
         if self.0.wait().await.is_leader() {
@@ -89,9 +89,13 @@ impl Agent for Pair {
 #[tokio::test(start_paused = true)]
 async fn one_agent_handles_several_messages_at_once() {
     let mut env = Environment::new(Buffer::default());
-    env.add("pair", Pair(Barrier::new(2)), vec![json!(1), json!(2)])
-        .unwrap();
-    tokio::time::timeout(Duration::from_secs(5), env.start().wait())
+    env.add(
+        "pair",
+        Box::new(Pair(Barrier::new(2))),
+        vec![json!(1), json!(2)],
+    )
+    .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), env.start())
         .await
         .expect("handlers ran one at a time")
         .unwrap();
@@ -100,15 +104,15 @@ async fn one_agent_handles_several_messages_at_once() {
 /// Counts in thoughts forever, never stopping on its own. Says when it has
 /// reached ten, so the test can stop it at a known point.
 struct Ruminator {
-    reached_ten: std::sync::Mutex<Option<oneshot::Sender<()>>>,
+    reached_ten: RefCell<Option<oneshot::Sender<()>>>,
 }
 
-#[async_trait]
+#[async_trait(?Send)]
 impl Agent for Ruminator {
     async fn handle(&self, message: Message, ctx: &Context) -> anyhow::Result<()> {
         let n = message.payload.as_u64().unwrap();
         if n == 10 {
-            let tell = self.reached_ten.lock().unwrap().take().unwrap();
+            let tell = self.reached_ten.borrow_mut().take().unwrap();
             tell.send(()).unwrap();
         }
         ctx.think(n + 1)
@@ -121,13 +125,16 @@ async fn stop_from_outside_ends_the_run_cleanly() {
     let mut env = Environment::new(log.clone());
     let (tell, reached_ten) = oneshot::channel();
     let ruminator = Ruminator {
-        reached_ten: std::sync::Mutex::new(Some(tell)),
+        reached_ten: RefCell::new(Some(tell)),
     };
-    env.add("ruminator", ruminator, vec![json!(0)]).unwrap();
-    let running = env.start();
-    reached_ten.await.unwrap();
-    running.stopper().stop();
-    running.wait().await.unwrap();
+    env.add("ruminator", Box::new(ruminator), vec![json!(0)])
+        .unwrap();
+    let stopper = env.stopper();
+    let (result, ()) = tokio::join!(env.start(), async {
+        reached_ten.await.unwrap();
+        stopper.stop();
+    });
+    result.unwrap();
 
     let lines = log.lines();
     let thoughts: Vec<u64> = lines
@@ -146,7 +153,7 @@ async fn stop_from_outside_ends_the_run_cleanly() {
 
 struct Faulty;
 
-#[async_trait]
+#[async_trait(?Send)]
 impl Agent for Faulty {
     async fn handle(&self, _: Message, ctx: &Context) -> anyhow::Result<()> {
         ctx.send("nobody", "hello")
@@ -157,8 +164,9 @@ impl Agent for Faulty {
 async fn a_failing_handler_stops_the_run_with_its_error() {
     let log = Buffer::default();
     let mut env = Environment::new(log.clone());
-    env.add("faulty", Faulty, vec![json!(null)]).unwrap();
-    let error = env.start().wait().await.unwrap_err();
+    env.add("faulty", Box::new(Faulty), vec![json!(null)])
+        .unwrap();
+    let error = env.start().await.unwrap_err();
     assert!(format!("{error:#}").contains("unknown agent \"nobody\""));
     assert_eq!(
         events(&log.lines()),

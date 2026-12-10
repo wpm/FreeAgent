@@ -67,6 +67,8 @@ impl Logger {
     }
 }
 
+/// Starts the writer thread, which ends once it has written and flushed
+/// everything logged before [`Logger::close`].
 pub(crate) fn spawn(
     run: Uuid,
     mut out: Box<dyn Write + Send>,

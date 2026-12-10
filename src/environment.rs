@@ -1,23 +1,22 @@
 use std::collections::HashMap;
-use std::io::Write;
-use std::sync::Arc;
+use std::io::{self, Write};
 
 use anyhow::{anyhow, bail};
 use futures::StreamExt;
-use futures::stream::SelectAll;
+use futures::stream::{FuturesUnordered, SelectAll};
 use serde_json::Value;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
-use tokio::task::{JoinHandle, JoinSet};
 use tokio_stream::wrappers::UnboundedReceiverStream;
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use crate::agent::{Mailbox, Shared};
+use crate::agent::{Mailbox, RunServices};
 use crate::log::{self, Event, Logger};
 use crate::{Agent, Context, Message};
 
 struct Entry {
     name: String,
-    agent: Arc<dyn Agent>,
+    agent: Box<dyn Agent>,
     inception: Vec<Value>,
     mailbox: Mailbox,
     received: UnboundedReceiver<Message>,
@@ -29,7 +28,8 @@ pub struct Environment {
     run: Uuid,
     entries: Vec<Entry>,
     logger: Logger,
-    writer: std::thread::JoinHandle<std::io::Result<()>>,
+    writer: std::thread::JoinHandle<io::Result<()>>,
+    outside: CancellationToken,
 }
 
 impl Environment {
@@ -42,6 +42,7 @@ impl Environment {
             entries: Vec::new(),
             logger,
             writer,
+            outside: CancellationToken::new(),
         }
     }
 
@@ -55,18 +56,10 @@ impl Environment {
     pub fn add(
         &mut self,
         name: impl Into<String>,
-        agent: impl Agent,
+        agent: Box<dyn Agent>,
         inception: Vec<Value>,
     ) -> anyhow::Result<()> {
-        self.add_shared(name.into(), Arc::new(agent), inception)
-    }
-
-    pub(crate) fn add_shared(
-        &mut self,
-        name: String,
-        agent: Arc<dyn Agent>,
-        inception: Vec<Value>,
-    ) -> anyhow::Result<()> {
+        let name = name.into();
         if self.entries.iter().any(|e| e.name == name) {
             bail!("two agents are named {name:?}");
         }
@@ -86,143 +79,107 @@ impl Environment {
         Ok(())
     }
 
-    /// Starts the run: each agent's inception thoughts go on its thought
-    /// queue, and the loop begins handling messages.
-    pub fn start(self) -> Running {
-        let mut mailboxes = HashMap::new();
+    /// A handle that stops the run from outside it, e.g. on Ctrl-C.
+    pub fn stopper(&self) -> Stopper {
+        Stopper(self.outside.clone())
+    }
+
+    /// Starts the run, and returns once it has stopped and its log is
+    /// flushed. Each agent's inception thoughts go on its thought queue,
+    /// then one loop handles every agent's received and thought queues
+    /// alike, with many handler calls in flight at once.
+    ///
+    /// Everything runs in this one future, on one thread: the handler calls
+    /// are concurrent, not parallel. That is the simplest design, and it
+    /// needs no `Arc` or locks; revisit it if agents start blocking each
+    /// other.
+    pub async fn start(self) -> anyhow::Result<()> {
+        let mut agents: Vec<(String, Box<dyn Agent>)> = Vec::new();
         let mut queues = SelectAll::new();
-        let mut agents = Vec::new();
+        let mut mailboxes = HashMap::new();
+        let mut inceptions = Vec::new();
         for (i, e) in self.entries.into_iter().enumerate() {
             mailboxes.insert(e.name.clone(), e.mailbox);
-            queues.push(
-                UnboundedReceiverStream::new(e.received)
-                    .map(move |m| (i, m))
-                    .boxed(),
-            );
-            queues.push(
-                UnboundedReceiverStream::new(e.thoughts)
-                    .map(move |m| (i, m))
-                    .boxed(),
-            );
-            agents.push((e.name, e.agent, e.inception));
+            for queue in [e.received, e.thoughts] {
+                queues.push(UnboundedReceiverStream::new(queue).map(move |m| (i, m)));
+            }
+            agents.push((e.name, e.agent));
+            inceptions.push(e.inception);
         }
-        let shared = Arc::new(Shared::new(mailboxes, self.logger.clone()));
+        let run = RunServices {
+            mailboxes,
+            logger: self.logger.clone(),
+            stopped: CancellationToken::new(),
+        };
+        let contexts: Vec<Context> = agents
+            .iter()
+            .map(|(name, _)| Context::new(name, run.clone()))
+            .collect();
 
         self.logger.event(Event::Start);
-        let mut contexts = Vec::new();
-        let mut handlers = Vec::new();
-        for (name, agent, inception) in agents {
-            let ctx = Arc::new(Context::new(&name, shared.clone()));
+        for (ctx, inception) in contexts.iter().zip(inceptions) {
             for thought in inception {
-                // Cannot fail: the name is one of ours and nothing has stopped.
+                // Cannot fail: the name is the agent's own.
                 let _ = ctx.think(thought);
             }
-            contexts.push(ctx);
-            handlers.push(agent);
         }
 
-        let task = tokio::spawn(run_loop(
-            queues,
-            contexts,
-            handlers,
-            shared.clone(),
-            self.logger,
-            self.writer,
-        ));
-        Running {
-            stopper: Stopper { shared },
-            task,
-        }
-    }
-}
-
-type Queues = SelectAll<futures::stream::BoxStream<'static, (usize, Message)>>;
-
-/// The one loop: every agent's received and thought queues, treated alike.
-async fn run_loop(
-    mut queues: Queues,
-    contexts: Vec<Arc<Context>>,
-    handlers: Vec<Arc<dyn Agent>>,
-    shared: Arc<Shared>,
-    logger: Logger,
-    writer: std::thread::JoinHandle<std::io::Result<()>>,
-) -> anyhow::Result<()> {
-    let mut tasks: JoinSet<(String, String, anyhow::Result<()>)> = JoinSet::new();
-    let result = loop {
-        tokio::select! {
-            biased;
-            _ = shared.stop.cancelled() => break Ok(()),
-            Some(done) = tasks.join_next(), if !tasks.is_empty() => {
-                match done {
-                    Ok((_, _, Ok(()))) => {}
-                    Ok((agent, id, Err(e))) => {
-                        let error = format!("{e:#}");
-                        shared.while_running(|| {
-                            logger.event(Event::Error { agent: agent.clone(), id: id.clone(), error })
-                        });
-                        shared.stop(None);
-                        break Err(e.context(format!("{agent} failed handling {id}")));
-                    }
-                    Err(join) => {
-                        shared.stop(None);
-                        break Err(anyhow!("a handler panicked: {join}"));
-                    }
-                }
-            }
-            Some((i, message)) = queues.next() => {
-                let ctx = contexts[i].clone();
-                let agent = handlers[i].clone();
-                let delivered = shared.while_running(|| {
-                    logger.event(Event::Deliver { agent: ctx.name().to_owned(), id: message.id.clone() })
-                });
-                if delivered.is_none() {
+        let mut in_flight = FuturesUnordered::new();
+        let result = loop {
+            tokio::select! {
+                biased;
+                _ = run.stopped.cancelled() => break Ok(()),
+                _ = self.outside.cancelled() => {
+                    run.stop(None);
                     break Ok(());
                 }
-                tasks.spawn(async move {
+                Some((i, id, result)) = in_flight.next(), if !in_flight.is_empty() => {
+                    let (i, id, result): (usize, String, anyhow::Result<()>) = (i, id, result);
+                    if let Err(e) = result {
+                        if run.is_stopped() {
+                            break Ok(());
+                        }
+                        let agent = &agents[i].0;
+                        let error = format!("{e:#}");
+                        self.logger.event(Event::Error { agent: agent.clone(), id: id.clone(), error });
+                        run.stop(None);
+                        break Err(e.context(format!("{agent} failed handling {id}")));
+                    }
+                }
+                Some((i, message)) = queues.next() => {
+                    // A handler polled just now may have stopped the run.
+                    if run.is_stopped() {
+                        break Ok(());
+                    }
+                    let (name, agent) = &agents[i];
+                    let ctx = &contexts[i];
                     let id = message.id.clone();
-                    let result = agent.handle(message, &ctx).await;
-                    (ctx.name().to_owned(), id, result)
-                });
+                    self.logger.event(Event::Deliver { agent: name.clone(), id: id.clone() });
+                    in_flight.push(async move { (i, id, agent.handle(message, ctx).await) });
+                }
             }
-        }
-    };
-    // Stop acts now: cancel handlers still running, drop undelivered messages.
-    tasks.shutdown().await;
-    drop(queues);
-    logger.close();
-    let written = tokio::task::spawn_blocking(move || writer.join())
-        .await?
-        .map_err(|_| anyhow!("the log writer panicked"))?;
-    written?;
-    result
-}
-
-/// A started run.
-pub struct Running {
-    stopper: Stopper,
-    task: JoinHandle<anyhow::Result<()>>,
-}
-
-impl Running {
-    /// A handle that stops the run from outside, e.g. on Ctrl-C.
-    pub fn stopper(&self) -> Stopper {
-        self.stopper.clone()
-    }
-
-    /// Waits until the run has stopped and its log is flushed.
-    pub async fn wait(self) -> anyhow::Result<()> {
-        self.task.await?
+        };
+        // Stop acts now: cancel handlers still running, drop undelivered
+        // messages, then flush the log.
+        drop(in_flight);
+        drop(queues);
+        self.logger.close();
+        // Waiting on the writer thread through `spawn_blocking` also tells a
+        // paused test clock that work is still going on.
+        let writer = self.writer;
+        tokio::task::spawn_blocking(move || writer.join())
+            .await?
+            .map_err(|_| anyhow!("the log writer panicked"))??;
+        result
     }
 }
 
 /// Stops a run from outside it.
 #[derive(Clone)]
-pub struct Stopper {
-    shared: Arc<Shared>,
-}
+pub struct Stopper(CancellationToken);
 
 impl Stopper {
     pub fn stop(&self) {
-        self.shared.stop(None);
+        self.0.cancel();
     }
 }

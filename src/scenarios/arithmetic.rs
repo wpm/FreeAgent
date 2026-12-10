@@ -17,7 +17,7 @@ struct Ask {
     numbers: Vec<i64>,
 }
 
-#[async_trait]
+#[async_trait(?Send)]
 impl Agent for Asker {
     async fn handle(&self, message: Message, ctx: &Context) -> anyhow::Result<()> {
         if message.is_thought() {
@@ -34,7 +34,7 @@ impl Agent for Asker {
 /// Answers a list of whole numbers, such as `[2, 3]`, with their sum, `5`.
 pub struct Adder;
 
-#[async_trait]
+#[async_trait(?Send)]
 impl Agent for Adder {
     async fn handle(&self, message: Message, ctx: &Context) -> anyhow::Result<()> {
         let numbers: Vec<i64> =
