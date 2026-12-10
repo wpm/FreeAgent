@@ -13,6 +13,8 @@ env:
 
 jobs:
   check:
+    # main's ruleset requires a check named "Required".
+    name: Required
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
