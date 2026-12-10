@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use free_agent::config::Config;
 use free_agent::{Agent, Context, Environment, Message};
 use serde_json::{Value, json};
-use tokio::sync::Barrier;
+use tokio::sync::{Barrier, oneshot};
 
 /// A log destination the test can read back.
 #[derive(Clone, Default)]
@@ -60,9 +60,9 @@ async fn arithmetic_asks_answers_and_stops() {
         .filter(|l| l["event"] == "send")
         .map(|l| &l["message"])
         .collect();
-    assert_eq!(sends[1]["payload"], "2+3");
+    assert_eq!(sends[1]["payload"], json!([2, 3]));
     assert_eq!(sends[1]["to"], "adder");
-    assert_eq!(sends[2]["payload"], "5");
+    assert_eq!(sends[2]["payload"], 5);
     assert_eq!(sends[2]["to"], "asker");
     assert_eq!(lines.last().unwrap()["by"], "asker");
     let run = &lines[0]["run"];
@@ -70,7 +70,8 @@ async fn arithmetic_asks_answers_and_stops() {
 }
 
 /// Waits for a second message before handling either, so it only finishes
-/// if the environment runs two of its handlers at once.
+/// if the environment runs two of its handlers at once. If it ran them one
+/// at a time, the first would wait forever.
 struct Pair(Barrier);
 
 #[async_trait]
@@ -83,7 +84,9 @@ impl Agent for Pair {
     }
 }
 
-#[tokio::test]
+// With the clock paused, the timeout cannot race the handlers: time moves
+// only once every task is stuck, so it fires if and only if they deadlock.
+#[tokio::test(start_paused = true)]
 async fn one_agent_handles_several_messages_at_once() {
     let mut env = Environment::new(Buffer::default());
     env.add("pair", Pair(Barrier::new(2)), vec![json!(1), json!(2)])
@@ -94,14 +97,21 @@ async fn one_agent_handles_several_messages_at_once() {
         .unwrap();
 }
 
-/// Thinks forever, never stopping on its own.
-struct Ruminator;
+/// Counts in thoughts forever, never stopping on its own. Says when it has
+/// reached ten, so the test can stop it at a known point.
+struct Ruminator {
+    reached_ten: std::sync::Mutex<Option<oneshot::Sender<()>>>,
+}
 
 #[async_trait]
 impl Agent for Ruminator {
     async fn handle(&self, message: Message, ctx: &Context) -> anyhow::Result<()> {
-        tokio::task::yield_now().await;
-        ctx.think(message.payload.as_u64().unwrap() + 1)
+        let n = message.payload.as_u64().unwrap();
+        if n == 10 {
+            let tell = self.reached_ten.lock().unwrap().take().unwrap();
+            tell.send(()).unwrap();
+        }
+        ctx.think(n + 1)
     }
 }
 
@@ -109,19 +119,28 @@ impl Agent for Ruminator {
 async fn stop_from_outside_ends_the_run_cleanly() {
     let log = Buffer::default();
     let mut env = Environment::new(log.clone());
-    env.add("ruminator", Ruminator, vec![json!(0)]).unwrap();
+    let (tell, reached_ten) = oneshot::channel();
+    let ruminator = Ruminator {
+        reached_ten: std::sync::Mutex::new(Some(tell)),
+    };
+    env.add("ruminator", ruminator, vec![json!(0)]).unwrap();
     let running = env.start();
-    let stopper = running.stopper();
-    tokio::time::sleep(Duration::from_millis(20)).await;
-    stopper.stop();
+    reached_ten.await.unwrap();
+    running.stopper().stop();
     running.wait().await.unwrap();
 
     let lines = log.lines();
-    assert!(lines.len() > 3);
+    let thoughts: Vec<u64> = lines
+        .iter()
+        .filter(|l| l["event"] == "send")
+        .map(|l| l["message"]["payload"].as_u64().unwrap())
+        .collect();
+    assert!(thoughts.starts_with(&[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]));
     let stops: Vec<&Value> = lines.iter().filter(|l| l["event"] == "stop").collect();
     assert_eq!(stops.len(), 1);
     assert!(stops[0].get("by").is_none());
-    // Nothing is logged after the stop.
+    // Nothing is logged after the stop, though the ruminator may still have
+    // been running when it came.
     assert_eq!(lines.last().unwrap()["event"], "stop");
 }
 

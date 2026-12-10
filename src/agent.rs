@@ -1,6 +1,6 @@
 use std::collections::HashMap;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, RwLock};
 
 use anyhow::bail;
 use async_trait::async_trait;
@@ -34,10 +34,13 @@ pub trait Agent: Send + Sync + 'static {
 /// table of mailboxes, which exists only once every agent has been built
 /// and the environment has started. Keeping it out of the agent also leaves
 /// the agent struct holding only what the agent itself knows.
-#[derive(Clone)]
+///
+/// Each agent has one context for the whole run. Every handler call borrows
+/// it, so its message counter is shared by all of that agent's calls in
+/// flight and message ids never repeat.
 pub struct Context {
-    name: Arc<str>,
-    sent: Arc<AtomicU64>,
+    name: String,
+    sent: AtomicU64,
     shared: Arc<Shared>,
 }
 
@@ -46,17 +49,38 @@ pub(crate) struct Mailbox {
     pub(crate) thoughts: UnboundedSender<Message>,
 }
 
+/// What every agent's context reaches: one per run.
 pub(crate) struct Shared {
     pub(crate) mailboxes: HashMap<String, Mailbox>,
     pub(crate) logger: Logger,
     pub(crate) stop: CancellationToken,
-    pub(crate) stopped: AtomicBool,
+    /// Whether the run has stopped. Logging while holding it for reading,
+    /// and stopping while holding it for writing, puts the `stop` event
+    /// after every other event in the log.
+    stopped: RwLock<bool>,
 }
 
 impl Shared {
+    pub(crate) fn new(mailboxes: HashMap<String, Mailbox>, logger: Logger) -> Self {
+        Shared {
+            mailboxes,
+            logger,
+            stop: CancellationToken::new(),
+            stopped: RwLock::new(false),
+        }
+    }
+
+    /// Runs `f` unless the run has stopped; the run cannot stop meanwhile.
+    pub(crate) fn while_running<R>(&self, f: impl FnOnce() -> R) -> Option<R> {
+        let stopped = self.stopped.read().unwrap_or_else(|e| e.into_inner());
+        (!*stopped).then(f)
+    }
+
     /// Stops the run once; later calls do nothing.
     pub(crate) fn stop(&self, by: Option<&str>) {
-        if !self.stopped.swap(true, Ordering::SeqCst) {
+        let mut stopped = self.stopped.write().unwrap_or_else(|e| e.into_inner());
+        if !*stopped {
+            *stopped = true;
             self.logger.event(Event::Stop {
                 by: by.map(str::to_owned),
             });
@@ -68,8 +92,8 @@ impl Shared {
 impl Context {
     pub(crate) fn new(name: &str, shared: Arc<Shared>) -> Self {
         Context {
-            name: name.into(),
-            sent: Arc::new(AtomicU64::new(0)),
+            name: name.to_owned(),
+            sent: AtomicU64::new(0),
             shared,
         }
     }
@@ -83,45 +107,46 @@ impl Context {
     /// thought: it goes on your own thought queue. After the run has
     /// stopped, sending does nothing.
     pub fn send(&self, to: &str, payload: impl Serialize) -> anyhow::Result<()> {
-        if self.shared.stopped.load(Ordering::SeqCst) {
-            return Ok(());
-        }
         let Some(mailbox) = self.shared.mailboxes.get(to) else {
             bail!("{} sent to unknown agent {to:?}", self.name);
         };
-        let n = self.sent.fetch_add(1, Ordering::SeqCst) + 1;
-        let message = Message {
-            id: format!("{}/{n}", self.name),
-            from: self.name.to_string(),
-            to: to.to_owned(),
-            payload: serde_json::to_value(payload)?,
-        };
-        self.shared.logger.event(Event::Send {
-            message: message.clone(),
+        let payload = serde_json::to_value(payload)?;
+        self.shared.while_running(|| {
+            let n = self.sent.fetch_add(1, Ordering::SeqCst) + 1;
+            let message = Message {
+                id: format!("{}/{n}", self.name),
+                from: self.name.clone(),
+                to: to.to_owned(),
+                payload,
+            };
+            self.shared.logger.event(Event::Send {
+                message: message.clone(),
+            });
+            let queue = if message.is_thought() {
+                &mailbox.thoughts
+            } else {
+                &mailbox.received
+            };
+            // Cannot fail: the queues live as long as the run.
+            let _ = queue.send(message);
         });
-        let queue = if message.is_thought() {
-            &mailbox.thoughts
-        } else {
-            &mailbox.received
-        };
-        // Fails only once the run has stopped, when messages are dropped.
-        let _ = queue.send(message);
         Ok(())
     }
 
     /// Puts `payload` on this agent's own thought queue.
     pub fn think(&self, payload: impl Serialize) -> anyhow::Result<()> {
-        let name = self.name.clone();
-        self.send(&name, payload)
+        self.send(&self.name, payload)
     }
 
     /// Adds an annotation to the run log. Not an act in the world: no agent
-    /// sees it.
+    /// sees it. After the run has stopped, logging does nothing.
     pub fn log(&self, data: impl Serialize) {
         let data = serde_json::to_value(data).unwrap_or_else(|e| Value::String(e.to_string()));
-        self.shared.logger.event(Event::Log {
-            agent: self.name.to_string(),
-            data,
+        self.shared.while_running(|| {
+            self.shared.logger.event(Event::Log {
+                agent: self.name.clone(),
+                data,
+            })
         });
     }
 

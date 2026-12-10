@@ -19,3 +19,8 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "syn
 tokio-stream = "0.1"
 tokio-util = "0.7"
 uuid = { version = "1", features = ["v4", "serde"] }
+
+[dev-dependencies]
+# A paused clock: a timeout then fires only when every task is stuck, so it
+# detects a deadlock without depending on how fast the machine is.
+tokio = { version = "1", features = ["test-util"] }

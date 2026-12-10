@@ -5,7 +5,7 @@
 //!   asker:
 //!     kind: asker
 //!     thoughts:
-//!       - { to: adder, ask: "2+3" }
+//!       - { to: adder, numbers: [2, 3] }
 //!   adder:
 //!     kind: adder
 //! ```

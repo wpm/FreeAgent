@@ -1,7 +1,6 @@
 use std::collections::HashMap;
 use std::io::Write;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 
 use anyhow::{anyhow, bail};
 use futures::StreamExt;
@@ -10,7 +9,6 @@ use serde_json::Value;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use tokio::task::{JoinHandle, JoinSet};
 use tokio_stream::wrappers::UnboundedReceiverStream;
-use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::agent::{Mailbox, Shared};
@@ -91,7 +89,6 @@ impl Environment {
     /// Starts the run: each agent's inception thoughts go on its thought
     /// queue, and the loop begins handling messages.
     pub fn start(self) -> Running {
-        let token = CancellationToken::new();
         let mut mailboxes = HashMap::new();
         let mut queues = SelectAll::new();
         let mut agents = Vec::new();
@@ -109,18 +106,13 @@ impl Environment {
             );
             agents.push((e.name, e.agent, e.inception));
         }
-        let shared = Arc::new(Shared {
-            mailboxes,
-            logger: self.logger.clone(),
-            stop: token.clone(),
-            stopped: AtomicBool::new(false),
-        });
+        let shared = Arc::new(Shared::new(mailboxes, self.logger.clone()));
 
         self.logger.event(Event::Start);
         let mut contexts = Vec::new();
         let mut handlers = Vec::new();
         for (name, agent, inception) in agents {
-            let ctx = Context::new(&name, shared.clone());
+            let ctx = Arc::new(Context::new(&name, shared.clone()));
             for thought in inception {
                 // Cannot fail: the name is one of ours and nothing has stopped.
                 let _ = ctx.think(thought);
@@ -149,7 +141,7 @@ type Queues = SelectAll<futures::stream::BoxStream<'static, (usize, Message)>>;
 /// The one loop: every agent's received and thought queues, treated alike.
 async fn run_loop(
     mut queues: Queues,
-    contexts: Vec<Context>,
+    contexts: Vec<Arc<Context>>,
     handlers: Vec<Arc<dyn Agent>>,
     shared: Arc<Shared>,
     logger: Logger,
@@ -165,7 +157,9 @@ async fn run_loop(
                     Ok((_, _, Ok(()))) => {}
                     Ok((agent, id, Err(e))) => {
                         let error = format!("{e:#}");
-                        logger.event(Event::Error { agent: agent.clone(), id: id.clone(), error });
+                        shared.while_running(|| {
+                            logger.event(Event::Error { agent: agent.clone(), id: id.clone(), error })
+                        });
                         shared.stop(None);
                         break Err(e.context(format!("{agent} failed handling {id}")));
                     }
@@ -178,7 +172,12 @@ async fn run_loop(
             Some((i, message)) = queues.next() => {
                 let ctx = contexts[i].clone();
                 let agent = handlers[i].clone();
-                logger.event(Event::Deliver { agent: ctx.name().to_owned(), id: message.id.clone() });
+                let delivered = shared.while_running(|| {
+                    logger.event(Event::Deliver { agent: ctx.name().to_owned(), id: message.id.clone() })
+                });
+                if delivered.is_none() {
+                    break Ok(());
+                }
                 tasks.spawn(async move {
                     let id = message.id.clone();
                     let result = agent.handle(message, &ctx).await;

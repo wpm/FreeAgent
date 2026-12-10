@@ -10,7 +10,7 @@ This is a ground-up rewrite. The previous code (the actor library and the Social
 cargo run -- run examples/arithmetic.yaml
 ```
 
-The agent `asker` starts with one thought: ask `adder` for `2+3`. It sends `"2+3"`, `adder` answers `"5"`, and `asker` stops the run. The JSONL log goes to standard output, or to a file with `--log run.jsonl`.
+The agent `asker` starts with one thought: ask `adder` for the sum of `[2, 3]`. It sends `[2, 3]`, `adder` answers `5`, and `asker` stops the run. The JSONL log goes to standard output, or to a file with `--log run.jsonl`.
 
 ## Model
 
@@ -51,7 +51,7 @@ agents:
   asker:
     kind: asker              # a kind of agent written in Rust
     thoughts:                # inception: its first thoughts
-      - { to: adder, ask: "2+3" }
+      - { to: adder, numbers: [2, 3] }
   adder:
     kind: adder
 ```
