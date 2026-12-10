@@ -18,7 +18,8 @@ use crate::log::{Event, Logger};
 /// for received messages and thoughts alike, in no guaranteed order. Any
 /// history, or any notion of a message having gone stale, is the agent's own
 /// business. By convention an agent that needs mutable state keeps it all in
-/// one obvious place, such as a single `state: Mutex<S>` field.
+/// one field of its own struct (the type that implements `Agent`), such as
+/// a single `state: Mutex<S>` field. [`Context`] holds none of it.
 #[async_trait]
 pub trait Agent: Send + Sync + 'static {
     async fn handle(&self, message: Message, ctx: &Context) -> anyhow::Result<()>;
