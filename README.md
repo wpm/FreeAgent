@@ -1,46 +1,74 @@
 # Free Agent
 
-[![CI](https://github.com/wpm/FreeAgent/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/wpm/FreeAgent/actions/workflows/ci.yml?query=branch%3Amain)
-[![codecov](https://codecov.io/gh/wpm/FreeAgent/graph/badge.svg)](https://codecov.io/gh/wpm/FreeAgent)
+Self-directed agents that talk by sending asynchronous messages.
 
-Episodes in which actors talk to each other by sending messages.
+This is a ground-up rewrite. The previous code (the actor library and the Social Deduction app) is in the git history before this commit.
 
-An **episode** brings a set of actors into being together, decides which of
-them can reach which, and runs them on the [Tokio](https://tokio.rs) runtime
-until every one of them has stopped. An **actor** is one in the sense of the
-[actor model](https://en.wikipedia.org/wiki/Actor_model): it keeps its own
-state, takes messages from a mailbox one at a time, and reaches other actors
-only by sending them messages. An actor perceives, thinks, and acts. It
-perceives in its message loop, a [`Behavior`] driven by a mailbox, which
-hands each message to [`receive`](Behavior::receive). It thinks in an optional second loop, a
-[`Think`] in a task of its own that takes what [`Context::think`] hands it
-one message at a time, so slow work such as a model call never holds up
-perceiving. A timer set with [`Context::think_after`] is a delayed thought,
-handled when it falls due ahead of whatever is waiting to be thought about.
-It acts through the [`Context`] each loop holds, which is how it reaches the
-rest of the episode, to send messages, to stop other actors, and to log. Everything an actor sends goes to
-other actors, never to itself. A typical episode has one environment actor
-and several agent actors.
-
-The library lives at the root of the repository and the applications built on
-it under `apps/`, one folder each. An application's folder holds whichever of
-these it has: `cli/`, its command line; `gui/`, its web frontend, built for
-WASM; `gui/src-tauri/`, its desktop shell; and `gui-types/`, the types and
-helpers its native code shares with its frontend, which build for WASM too.
-The workspace picks these up by their folders. Crates shared by more than one
-application go in `crates/`.
-
-For games built on this, see [`social-deduction`](apps/social-deduction/cli), whose
-[Servers and CI](apps/social-deduction/cli/README.md#servers-and-ci) section
-installs its command line alone.
-
-## Development
+## Try it
 
 ```sh
-cargo test                                   # unit tests and doctests
-cargo doc --no-deps --open                   # the API docs
-cargo fmt --check                            # what CI checks, besides the above
-cargo clippy --all-targets -- -D warnings
-RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
-cargo llvm-cov --workspace                   # test coverage, which CI reports to Codecov
+cargo run -- run examples/arithmetic.yaml
 ```
+
+The agent `asker` starts with one thought: ask `adder` for `2+3`. It sends `"2+3"`, `adder` answers `"5"`, and `asker` stops the run. The JSONL log goes to standard output, or to a file with `--log run.jsonl`.
+
+## Model
+
+A run has one **environment** and many **agents**. A referee, when a game needs one, is just an agent.
+
+- **One kind of message**: `{id, from, to, payload}`, where the payload is any JSON value. An agent may deserialize it into its own types. The id is the sender's name and its own count (`asker/2`).
+- **Thoughts are messages to yourself.** Each agent has a received queue and a thought queue; `ctx.think(p)` is `ctx.send(own_name, p)`. Acting on its own initiative is just handling thoughts.
+- **Inception.** The configuration can give an agent initial thoughts. The program builds every agent, then calls `start`, which puts those thoughts on the queues. There is no ready barrier: queues buffer.
+- **One loop.** The environment treats every agent's received and thought queues alike, and spawns a handler call for each message as it arrives, so many calls run at once, several per agent if need be. It does not coordinate an agent's thoughts with its input; if a message can go stale, the agent decides.
+- **Context.** A handler gets `send` (its only act in the world), `log` (an annotation for the run log, seen by no agent) and `stop`. Agents cannot start a run.
+- **Stop** acts at once: running handlers are cancelled, undelivered messages are dropped, the log is flushed, and the run ends. A run ends only by a stop: from an agent, from outside (Ctrl-C), or because a handler failed.
+- **Agents own their state.** Agents share nothing and know each other only by name, as if on separate machines. Handlers take `&self`. By convention, an agent with mutable state keeps it all in one obvious place, such as one `state: Mutex<S>` field. History, if an agent wants one, is part of that state.
+
+```mermaid
+flowchart LR
+  subgraph env["environment"]
+    L["central loop"]
+  end
+  subgraph asker
+    AR[("received")]
+    AT[("thoughts")]
+  end
+  subgraph adder
+    DR[("received")]
+    DT[("thoughts")]
+  end
+  AR & AT & DR & DT --> L
+  L -- "spawn handle(message)" --> H["handlers in flight"]
+  H -- send --> AR & DR
+  H -- think --> AT & DT
+  H -- "send, deliver, log, stop" --> LOG[("JSONL log")]
+```
+
+## Configuration
+
+```yaml
+agents:
+  asker:
+    kind: asker              # a kind of agent written in Rust
+    thoughts:                # inception: its first thoughts
+      - { to: adder, ask: "2+3" }
+  adder:
+    kind: adder
+```
+
+## Log
+
+One JSON object per line, each with `time`, `run` (a UUID per run) and `event`:
+
+| event | fields |
+|---|---|
+| `start` | |
+| `send` | `message` |
+| `deliver` | `agent`, `id` |
+| `log` | `agent`, `data` |
+| `error` | `agent`, `id`, `error` |
+| `stop` | `by` (absent when stopped from outside) |
+
+## License
+
+MIT or Apache-2.0, at your option.

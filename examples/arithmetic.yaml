@@ -1,0 +1,8 @@
+# The asker starts with one thought: ask the adder for 2+3.
+agents:
+  asker:
+    kind: asker
+    thoughts:
+      - { to: adder, ask: "2+3" }
+  adder:
+    kind: adder
