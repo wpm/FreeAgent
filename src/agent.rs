@@ -24,7 +24,15 @@ pub trait Agent: Send + Sync + 'static {
     async fn handle(&self, message: Message, ctx: &Context) -> anyhow::Result<()>;
 }
 
-/// An agent's only way to reach beyond itself.
+/// Passed to every [`Agent::handle`] call: the agent's name, plus the
+/// framework services it acts through ([`send`](Self::send),
+/// [`think`](Self::think), [`log`](Self::log) and [`stop`](Self::stop)).
+///
+/// The agent's own state lives in the agent struct, not here. A context is
+/// passed in rather than stored in the agent because it needs the run's
+/// table of mailboxes, which exists only once every agent has been built
+/// and the environment has started. Keeping it out of the agent also leaves
+/// the agent struct holding only what the agent itself knows.
 #[derive(Clone)]
 pub struct Context {
     name: Arc<str>,
