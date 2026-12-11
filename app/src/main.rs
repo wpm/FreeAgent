@@ -95,17 +95,14 @@ fn App() -> impl IntoView {
         loaded.with(|loaded| names(loaded.iter().flat_map(|l| l.config.agents.keys())))
     });
 
-    // Cmd+, on macOS, Ctrl+, elsewhere: the usual shortcut for settings.
-    // Escape closes them, wherever the focus is.
-    let shortcut = window_event_listener(leptos::ev::keydown, move |ev| {
-        if ev.key() == "," && (ev.meta_key() || ev.ctrl_key()) && !ev.alt_key() {
-            ev.prevent_default();
-            show_properties.set(true);
-        } else if ev.key() == "Escape" {
+    // The desktop app's Settings… menu item (Cmd+, or Ctrl+,) opens the
+    // properties; Escape closes them, wherever the focus is.
+    let escape = window_event_listener(leptos::ev::keydown, move |ev| {
+        if ev.key() == "Escape" {
             show_properties.set(false);
         }
     });
-    on_cleanup(move || shortcut.remove());
+    on_cleanup(move || escape.remove());
 
     // Entry ids only need to be unique within the transcript.
     let notice = move |text: String| {
@@ -139,6 +136,7 @@ fn App() -> impl IntoView {
                 Event::Start | Event::Deliver { .. } | Event::Log { .. } => {}
             })
             .await;
+            tauri::listen("open-properties", move |()| show_properties.set(true)).await;
             tauri::listen("episode-finished", move |finished: Finished| {
                 running.set(false);
                 if let Some(error) = finished.error {
