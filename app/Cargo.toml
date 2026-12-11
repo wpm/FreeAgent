@@ -1,0 +1,18 @@
+[package]
+name = "free-agent-app"
+version = "0.0.0"
+edition = "2024"
+description = "A Leptos front end for Free Agent: a chatroom showing the agents' messages"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/wpm/FreeAgent"
+publish = false
+
+[dependencies]
+# Without the CLI, so that the library builds for the browser.
+free-agent = { path = "..", default-features = false }
+futures = "0.3"
+leptos = { version = "0.8", features = ["csr"] }
+leptos-rich-chat = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["File", "FileList", "HtmlInputElement"] }
+console_error_panic_hook = "0.1"

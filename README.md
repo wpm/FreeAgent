@@ -12,6 +12,18 @@ cargo run -- run examples/arithmetic.yaml
 
 The agent `asker` starts with one thought: ask `adder` for the sum of `[2, 3]`. It sends `[2, 3]`, `adder` answers `5`, and `asker` stops the run. The JSONL log goes to standard output, or to a file with `--log run.jsonl`.
 
+### In the browser
+
+The `app` crate is a [Leptos](https://leptos.dev) front end: a chatroom, drawn with [leptos-rich-chat](https://crates.io/crates/leptos-rich-chat), that shows every message the agents send, as `Message`'s `Display` writes it.
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install trunk
+cd app && trunk serve --open
+```
+
+Load a configuration (the same YAML file as above), then press **Run**. Run stays disabled until a configuration is loaded. The agents run in the page itself, on its one thread, exactly as in the CLI: the library builds for wasm32 without its `cli` feature. The ⚙ button opens the properties: a **General** tab (a default model name, not used yet) and, once a configuration is loaded, a **Configuration** tab showing its agents. The page does not keep a JSONL log yet.
+
 ## Model
 
 A run has one **environment** and many **agents**. A referee, when a game needs one, is just an agent.
