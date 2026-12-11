@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "What the main window may do: listen for the run's events. The app's own commands need no permission.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

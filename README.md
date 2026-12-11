@@ -12,17 +12,36 @@ cargo run -- run examples/arithmetic.yaml
 
 The agent `asker` starts with one thought: ask `adder` for the sum of `[2, 3]`. It sends `[2, 3]`, `adder` answers `5`, and `asker` stops the run. The JSONL log goes to standard output, or to a file with `--log run.jsonl`.
 
-### In the browser
+### On the desktop
 
-The `app` crate is a [Leptos](https://leptos.dev) front end: a chatroom, drawn with [leptos-rich-chat](https://crates.io/crates/leptos-rich-chat), that shows every message the agents send, as `Message`'s `Display` writes it.
+The desktop app is a [Tauri](https://tauri.app) window holding a [Leptos](https://leptos.dev) chatroom, drawn with [leptos-rich-chat](https://crates.io/crates/leptos-rich-chat), that shows every message the agents send, as `Message`'s `Display` writes it.
 
 ```sh
 rustup target add wasm32-unknown-unknown
-cargo install trunk
-cd app && trunk serve --open
+cargo install trunk tauri-cli
+cd desktop
+cargo tauri dev
+cargo tauri build   # a packaged app, in target/release/bundle
 ```
 
-Load a configuration (the same YAML file as above), then press **Run**. Run stays disabled until a configuration is loaded. The agents run in the page itself, on its one thread, exactly as in the CLI: the library builds for wasm32 without its `cli` feature. The ⚙ button opens the properties: a **General** tab (a default model name, not used yet) and, once a configuration is loaded, a **Configuration** tab showing its agents. The page does not keep a JSONL log yet.
+On Linux, Tauri needs WebKitGTK and friends first: see [Tauri's prerequisites](https://tauri.app/start/prerequisites/).
+
+Load a configuration (the same YAML file as above), or pass its path to the app as its one argument, then press **Run**. Run stays disabled until a configuration is loaded. The agents run natively, on a thread of their own, exactly as in the CLI, and each episode writes its JSONL log to the app's log folder (the transcript ends with its path). The ⚙ button opens the properties: a **General** tab (a default model name, not used yet) and, once a configuration is loaded, a **Configuration** tab showing its agents.
+
+```mermaid
+flowchart LR
+  subgraph window["webview: app (Leptos, wasm32)"]
+    UI["chatroom"]
+  end
+  subgraph native["desktop (Tauri, native)"]
+    C["commands: open_config, run, stop"]
+    T["episode thread: Environment"]
+  end
+  UI -- invoke --> C
+  C -- start / stop --> T
+  T -- "episode-event, episode-finished" --> UI
+  T --> LOG[("JSONL log")]
+```
 
 ## Model
 

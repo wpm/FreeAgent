@@ -4,14 +4,15 @@ use std::cell::RefCell;
 use std::io::{self, BufWriter, Write};
 use std::time::{Duration, UNIX_EPOCH};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
 use crate::Message;
 
-/// What the log records. Every line also carries `time` and `run`.
-#[derive(Clone, Debug, Serialize)]
+/// What the log records. Every line also carries `time` and `run`. It
+/// deserializes too, for a front end that receives events from elsewhere.
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum Event {
     /// The program started the environment.

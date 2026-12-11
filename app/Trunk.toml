@@ -1,0 +1,4 @@
+# The Tauri app loads the front end from here while developing
+# (desktop/tauri.conf.json's devUrl).
+[serve]
+port = 1420

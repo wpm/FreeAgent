@@ -1,20 +1,20 @@
-//! Free Agent in the browser: a chatroom that shows every message the agents
-//! send, while they run in the page.
+//! The front end of the Free Agent desktop app: a chatroom that shows every
+//! message the agents send.
 //!
 //! Load a configuration (the same YAML file the command line program reads),
-//! then run an episode. The agents run in this page, on its one thread, just
-//! as they do in the command line program.
+//! then run an episode. The agents run natively, in the desktop app; this
+//! page asks it for things by command and hears what happens by event (see
+//! [`tauri`]).
 
 mod properties;
+mod tauri;
 
 use free_agent::Event;
 use free_agent::config::Config;
-use futures::channel::oneshot;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use leptos_rich_chat::{Look, Names, Position, RichChatStyle, Transcript};
-use wasm_bindgen_futures::JsFuture;
-use web_sys::HtmlInputElement;
+use serde::Deserialize;
 
 use properties::{Properties, Settings};
 
@@ -23,11 +23,18 @@ fn main() {
     leptos::mount::mount_to_body(App);
 }
 
-/// The configuration this instance runs, and the file it came from.
-#[derive(Clone)]
+/// The configuration the app runs, and the file it came from.
+#[derive(Clone, Deserialize)]
 pub struct Loaded {
     pub file: String,
     pub config: Config,
+}
+
+/// The desktop app's word that an episode has stopped.
+#[derive(Deserialize)]
+struct Finished {
+    error: Option<String>,
+    log: String,
 }
 
 /// The name of the transcript entries that are the app's, not an agent's.
@@ -38,9 +45,6 @@ fn App() -> impl IntoView {
     let loaded = RwSignal::new(None::<Loaded>);
     let load_error = RwSignal::new(None::<String>);
     let transcript = RwSignal::new(Vec::<leptos_rich_chat::Message>::new());
-    // Present while an episode runs: sending on it, or dropping it, stops
-    // the episode.
-    let stop = StoredValue::new(None::<oneshot::Sender<()>>);
     let running = RwSignal::new(false);
     let settings = RwSignal::new(Settings::default());
     let show_properties = RwSignal::new(false);
@@ -52,85 +56,82 @@ fn App() -> impl IntoView {
             .foreground("var(--rc-muted)"),
     );
 
-    let on_file = move |ev: leptos::ev::Event| {
-        let input: HtmlInputElement = event_target(&ev);
-        let Some(file) = input.files().and_then(|files| files.get(0)) else {
-            return;
-        };
-        // Choosing the same file again should load it again.
-        input.set_value("");
+    // Entry ids only need to be unique within the transcript.
+    let notice = move |text: String| {
+        transcript.update(|all| {
+            let id = format!("notice/{}", all.len());
+            all.push(leptos_rich_chat::Message::new(id, NOTICE, text));
+        });
+    };
+
+    if tauri::available() {
         spawn_local(async move {
-            let name = file.name();
-            let text = match JsFuture::from(file.text()).await {
-                Ok(text) => text.as_string().unwrap_or_default(),
-                Err(e) => {
-                    load_error.set(Some(format!("Could not read {name}: {e:?}")));
-                    return;
+            // A configuration named on the command line is loaded already.
+            if let Ok(Some(current)) = tauri::invoke::<Option<Loaded>>("current_config").await {
+                loaded.set(Some(current));
+            }
+            tauri::listen("episode-event", move |event: Event| match event {
+                Event::Send { message } => transcript.update(|all| {
+                    all.push(leptos_rich_chat::Message::new(
+                        message.id.clone(),
+                        message.from.clone(),
+                        message.to_string(),
+                    ))
+                }),
+                Event::Stop { by } => notice(match by {
+                    Some(agent) => format!("*{agent} stopped the episode.*"),
+                    None => "*The episode was stopped.*".to_string(),
+                }),
+                Event::Error { agent, id, error } => {
+                    notice(format!("**{agent} failed handling {id}:** {error}"))
                 }
-            };
-            match Config::from_yaml(&text) {
-                Ok(config) => {
+                Event::Start | Event::Deliver { .. } | Event::Log { .. } => {}
+            })
+            .await;
+            tauri::listen("episode-finished", move |finished: Finished| {
+                running.set(false);
+                if let Some(error) = finished.error {
+                    notice(format!("**The episode failed:** {error}"));
+                }
+                notice(format!("*Log: `{}`*", finished.log));
+            })
+            .await;
+        });
+    } else {
+        load_error.set(Some(
+            "Free Agent runs its agents in the desktop app: start it with `cargo tauri dev` in desktop/."
+                .into(),
+        ));
+    }
+
+    let open = move |_| {
+        spawn_local(async move {
+            match tauri::invoke::<Option<Loaded>>("open_config").await {
+                Ok(Some(opened)) => {
                     load_error.set(None);
-                    loaded.set(Some(Loaded { file: name, config }));
+                    loaded.set(Some(opened));
                 }
-                Err(e) => load_error.set(Some(format!("{name} is not a configuration: {e:#}"))),
+                Ok(None) => {}
+                Err(e) => load_error.set(Some(e)),
             }
         });
     };
 
     let run = move |_| {
-        let Some(Loaded { config, .. }) = loaded.get_untracked() else {
-            return;
-        };
         transcript.set(Vec::new());
-        let notice = move |id: &str, text: String| {
-            transcript.update(|all| all.push(leptos_rich_chat::Message::new(id, NOTICE, text)));
-        };
-        // The log goes nowhere for now; the transcript shows the messages.
-        let mut env = match config.environment(std::io::sink()) {
-            Ok(env) => env,
-            Err(e) => return notice("error", format!("Could not start: {e:#}")),
-        };
-        env.observe(move |event| match event {
-            Event::Send { message } => transcript.update(|all| {
-                all.push(leptos_rich_chat::Message::new(
-                    message.id.clone(),
-                    message.from.clone(),
-                    message.to_string(),
-                ))
-            }),
-            Event::Stop { by } => notice(
-                "stop",
-                match by {
-                    Some(agent) => format!("*{agent} stopped the episode.*"),
-                    None => "*The episode was stopped.*".to_string(),
-                },
-            ),
-            Event::Error { agent, id, error } => notice(
-                "error",
-                format!("**{agent} failed handling {id}:** {error}"),
-            ),
-            Event::Start | Event::Deliver { .. } | Event::Log { .. } => {}
-        });
-        let (stop_tx, stop_rx) = oneshot::channel();
-        stop.set_value(Some(stop_tx));
         running.set(true);
         spawn_local(async move {
-            // Either a Stop press or the sender being dropped stops it.
-            let _ = env
-                .start(async {
-                    let _ = stop_rx.await;
-                })
-                .await;
-            stop.set_value(None);
-            running.set(false);
+            if let Err(e) = tauri::invoke::<()>("run").await {
+                running.set(false);
+                notice(format!("**Could not run:** {e}"));
+            }
         });
     };
 
     let stop_episode = move |_| {
-        if let Some(tx) = stop.try_update_value(Option::take).flatten() {
-            let _ = tx.send(());
-        }
+        spawn_local(async move {
+            let _ = tauri::invoke::<()>("stop").await;
+        });
     };
 
     let can_run = move || loaded.with(Option::is_some) && !running.get();
@@ -139,10 +140,7 @@ fn App() -> impl IntoView {
         <RichChatStyle names=names />
         <div class="app">
             <header class="toolbar">
-                <label class="button">
-                    "Load configuration…"
-                    <input type="file" accept=".yaml,.yml" on:change=on_file hidden />
-                </label>
+                <button on:click=open>"Load configuration…"</button>
                 <span class="config-name">
                     {move || match loaded.get() {
                         Some(l) => l.file,
