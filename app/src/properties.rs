@@ -55,11 +55,6 @@ pub fn Properties(
                 aria-modal="true"
                 aria-label="Properties"
                 on:click=|ev| ev.stop_propagation()
-                on:keydown=move |ev| {
-                    if ev.key() == "Escape" {
-                        close()
-                    }
-                }
             >
                 <header>
                     <h2>"Properties"</h2>

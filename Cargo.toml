@@ -7,13 +7,14 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/wpm/FreeAgent"
 
 [workspace]
-# The library and CLI are this package; the Leptos front end is `app`.
-members = [".", "app"]
+# The library and CLI are this package; `app` is the Leptos front end and
+# `desktop` the Tauri app that hosts it and runs the agents.
+members = [".", "app", "desktop"]
 
 [features]
 default = ["cli"]
-# The command line program. Without it the library builds for the browser
-# (wasm32), which is how the front end runs agents in the page.
+# The command line program. Without it the library builds for wasm32, so
+# the front end can share its types (Message, Event, Config).
 cli = ["dep:clap", "tokio/rt", "tokio/signal"]
 
 [[bin]]
