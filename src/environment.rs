@@ -42,6 +42,14 @@ impl Environment {
         }
     }
 
+    /// Calls `observer` with every event of the run as it happens, the
+    /// same events the log records. A front end uses it to show the
+    /// messages. It runs on the run's one thread, inside the loop, so it
+    /// should be quick.
+    pub fn observe(&mut self, observer: impl Fn(&Event) + 'static) {
+        self.logger.observe(Box::new(observer));
+    }
+
     /// This run's id, stamped on every log line.
     pub fn run_id(&self) -> Uuid {
         self.run

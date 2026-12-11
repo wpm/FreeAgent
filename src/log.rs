@@ -2,7 +2,7 @@
 
 use std::cell::RefCell;
 use std::io::{self, BufWriter, Write};
-use std::time::SystemTime;
+use std::time::{Duration, UNIX_EPOCH};
 
 use serde::Serialize;
 use serde_json::Value;
@@ -43,6 +43,11 @@ struct Line<'a> {
     event: &'a Event,
 }
 
+/// Something that watches a run's events as they happen, such as a front
+/// end showing the messages. It sees every event, whether or not the log
+/// could be written.
+pub(crate) type Observer = Box<dyn Fn(&Event)>;
+
 /// Writes events as they happen, on the run's one thread. The first write
 /// error is kept, later events are dropped, and [`finish`](Self::finish)
 /// reports it.
@@ -50,6 +55,7 @@ pub(crate) struct Logger {
     run: Uuid,
     out: RefCell<BufWriter<Box<dyn Write>>>,
     failed: RefCell<Option<io::Error>>,
+    observers: Vec<Observer>,
 }
 
 impl Logger {
@@ -58,15 +64,23 @@ impl Logger {
             run,
             out: RefCell::new(BufWriter::new(out)),
             failed: RefCell::new(None),
+            observers: Vec::new(),
         }
     }
 
+    pub(crate) fn observe(&mut self, observer: Observer) {
+        self.observers.push(observer);
+    }
+
     pub(crate) fn event(&self, event: Event) {
+        for observer in &self.observers {
+            observer(&event);
+        }
         if self.failed.borrow().is_some() {
             return;
         }
         let line = Line {
-            time: humantime::format_rfc3339_micros(SystemTime::now()).to_string(),
+            time: humantime::format_rfc3339_micros(now()).to_string(),
             run: self.run,
             event: &event,
         };
@@ -86,4 +100,13 @@ impl Logger {
             None => self.out.into_inner().flush(),
         }
     }
+}
+
+/// The time now. `std`'s clock panics in the browser, so read the
+/// platform's and express it as a `std` time, which formats anywhere.
+fn now() -> std::time::SystemTime {
+    let since_epoch = web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
+        .unwrap_or(Duration::ZERO);
+    UNIX_EPOCH + since_epoch
 }

@@ -6,21 +6,41 @@ description = "Self-directed agents that talk by sending asynchronous messages"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/wpm/FreeAgent"
 
+[workspace]
+# The library and CLI are this package; the Leptos front end is `app`.
+members = [".", "app"]
+
+[features]
+default = ["cli"]
+# The command line program. Without it the library builds for the browser
+# (wasm32), which is how the front end runs agents in the page.
+cli = ["dep:clap", "tokio/rt", "tokio/signal"]
+
+[[bin]]
+name = "free-agent"
+required-features = ["cli"]
+
 [dependencies]
 anyhow = "1"
 async-trait = "0.1"
-clap = { version = "4", features = ["derive"] }
+clap = { version = "4", features = ["derive"], optional = true }
 futures = "0.3"
 humantime = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_yaml_ng = "0.10"
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "sync"] }
+tokio = { version = "1", features = ["macros", "sync"] }
 tokio-stream = "0.1"
 tokio-util = "0.7"
 uuid = { version = "1", features = ["v4", "serde"] }
+# The clock: std's on native, the browser's on wasm32, where std has none.
+web-time = "1"
 
 [dev-dependencies]
 # A paused clock: a timeout then fires only when every task is stuck, so it
 # detects a deadlock without depending on how fast the machine is.
 tokio = { version = "1", features = ["test-util"] }
+
+# A v4 uuid needs randomness, which on wasm32 comes from the browser.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+uuid = { version = "1", features = ["js"] }
