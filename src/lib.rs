@@ -1,17 +1,21 @@
-//! Episodes in which actors talk to each other by sending messages.
+//! Free Agent: self-directed agents that talk by sending asynchronous messages.
 //!
-//! The crate-level documentation is the project README, included below so
-//! the two stay one document.
+//! A run has one [`Environment`] and many [`Agent`]s. Agents never share
+//! state; they know each other by name only and act on the world solely by
+//! [`Context::send`]. An agent acts on its own initiative by sending messages
+//! to itself (thoughts). The environment handles every agent's received and
+//! thought queues in one loop, with many handler calls in flight at once, and
+//! writes every send and delivery to a JSONL log. A run ends only when
+//! someone calls stop.
 
-#![warn(missing_docs)]
-#![doc = include_str!("../README.md")]
-
-mod actor;
-mod episode;
+mod agent;
+pub mod config;
+mod environment;
 mod log;
 mod message;
+pub mod scenarios;
 
-pub use actor::{ActorId, ActorInit, Behavior, Builder, Context, Think, ThinkBuilder};
-pub use episode::{Episode, Stopper};
-pub use log::{Event, Logger, console_log, drain};
+pub use agent::{Agent, Context};
+pub use environment::Environment;
+pub use log::Event;
 pub use message::Message;
