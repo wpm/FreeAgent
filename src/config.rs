@@ -20,13 +20,13 @@ use serde_json::Value;
 
 use crate::{Environment, scenarios};
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     pub agents: BTreeMap<String, AgentConfig>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AgentConfig {
     /// Which kind of agent, from [`scenarios::build`].

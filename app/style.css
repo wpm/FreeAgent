@@ -1,0 +1,73 @@
+html, body {
+  height: 100%;
+  margin: 0;
+  font-family: system-ui, sans-serif;
+  background: var(--rc-bg, Canvas);
+  color: var(--rc-fg, CanvasText);
+}
+
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.5rem 1rem;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 15%, transparent);
+}
+
+.toolbar .spacer { flex: 1; }
+.config-name { color: var(--rc-muted, GrayText); }
+
+button, .button {
+  font: inherit;
+  padding: 0.3rem 0.8rem;
+  border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+button:disabled { opacity: 0.4; cursor: not-allowed; }
+button.icon { border: none; font-size: 1.2rem; padding: 0.2rem 0.4rem; }
+
+.error { color: #c62828; margin: 0.5rem 1rem; white-space: pre-wrap; }
+
+/* The transcript fills its container, so give it the rest of the height. */
+.chat { flex: 1; min-height: 0; }
+
+.backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgb(0 0 0 / 0.35);
+  display: grid;
+  place-items: center;
+}
+
+.modal {
+  background: var(--rc-bg, Canvas);
+  border-radius: 10px;
+  padding: 1rem 1.25rem;
+  width: min(36rem, 90vw);
+  box-shadow: 0 10px 40px rgb(0 0 0 / 0.3);
+}
+.modal > header { display: flex; justify-content: space-between; align-items: center; }
+.modal h2 { margin: 0; font-size: 1.2rem; }
+.modal nav { display: flex; gap: 0.25rem; margin: 0.75rem 0; border-bottom: 1px solid color-mix(in srgb, currentColor 15%, transparent); }
+.modal nav button { border: none; border-bottom: 2px solid transparent; border-radius: 0; }
+.modal nav button.selected { border-bottom-color: var(--rc-accent, #0969da); }
+.modal section { min-height: 8rem; }
+
+.field { display: grid; gap: 0.3rem; }
+.field input { font: inherit; padding: 0.3rem 0.5rem; }
+.field small { color: var(--rc-muted, GrayText); }
+
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: left; padding: 0.3rem 0.5rem; border-bottom: 1px solid color-mix(in srgb, currentColor 10%, transparent); }
+
+/* A notice is the app's, not an agent's: no name over it. */
+.rc-message[data-name="notice"] > .rc-sender { display: none; }
