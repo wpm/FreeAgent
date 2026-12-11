@@ -38,13 +38,13 @@ async fn main() -> anyhow::Result<()> {
                 None => Box::new(std::io::stdout()),
             };
             let env = config.environment(out)?;
-            let stopper = env.stopper();
-            tokio::spawn(async move {
-                if tokio::signal::ctrl_c().await.is_ok() {
-                    stopper.stop();
+            env.start(async {
+                // If Ctrl-C cannot be watched, only an agent can stop the run.
+                if tokio::signal::ctrl_c().await.is_err() {
+                    std::future::pending::<()>().await;
                 }
-            });
-            env.start().await
+            })
+            .await
         }
     }
 }

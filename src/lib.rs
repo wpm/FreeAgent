@@ -16,6 +16,6 @@ mod message;
 pub mod scenarios;
 
 pub use agent::{Agent, Context};
-pub use environment::{Environment, Stopper};
+pub use environment::Environment;
 pub use log::Event;
 pub use message::Message;

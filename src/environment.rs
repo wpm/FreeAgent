@@ -28,7 +28,6 @@ pub struct Environment {
     run: Uuid,
     entries: Vec<Entry>,
     logger: Logger,
-    outside: CancellationToken,
 }
 
 impl Environment {
@@ -40,7 +39,6 @@ impl Environment {
             run,
             entries: Vec::new(),
             logger,
-            outside: CancellationToken::new(),
         }
     }
 
@@ -77,13 +75,10 @@ impl Environment {
         Ok(())
     }
 
-    /// A handle that stops the run from outside it, e.g. on Ctrl-C.
-    pub fn stopper(&self) -> Stopper {
-        Stopper(self.outside.clone())
-    }
-
     /// Starts the run, and returns once it has stopped and its log is
-    /// flushed. Each agent's inception thoughts go on its thought queue,
+    /// flushed. The run stops when an agent calls stop, when a handler
+    /// fails, or when `stop_when` completes: pass e.g. a Ctrl-C signal, or
+    /// [`std::future::pending`] for no stop from outside. Each agent's inception thoughts go on its thought queue,
     /// then one loop handles every agent's received and thought queues
     /// alike, with many handler calls in flight at once.
     ///
@@ -91,7 +86,8 @@ impl Environment {
     /// are concurrent, not parallel. That is the simplest design, and it
     /// needs no `Arc` or locks; revisit it if agents start blocking each
     /// other.
-    pub async fn start(self) -> anyhow::Result<()> {
+    pub async fn start(self, stop_when: impl Future<Output = ()>) -> anyhow::Result<()> {
+        let mut stop_when = std::pin::pin!(stop_when);
         let mut agents: Vec<(String, Box<dyn Agent>)> = Vec::new();
         let mut queues = SelectAll::new();
         let mut mailboxes = HashMap::new();
@@ -127,7 +123,7 @@ impl Environment {
             tokio::select! {
                 biased;
                 _ = run.stopped.cancelled() => break Ok(()),
-                _ = self.outside.cancelled() => {
+                () = &mut stop_when => {
                     run.stop(None);
                     break Ok(());
                 }
@@ -164,15 +160,5 @@ impl Environment {
         drop(contexts);
         run.logger.finish()?;
         result
-    }
-}
-
-/// Stops a run from outside it.
-#[derive(Clone)]
-pub struct Stopper(CancellationToken);
-
-impl Stopper {
-    pub fn stop(&self) {
-        self.0.cancel();
     }
 }

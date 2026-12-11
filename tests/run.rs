@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::future::pending;
 use std::io::Write;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -44,7 +45,7 @@ async fn arithmetic_asks_answers_and_stops() {
     config
         .environment(log.clone())
         .unwrap()
-        .start()
+        .start(pending())
         .await
         .unwrap();
 
@@ -95,7 +96,7 @@ async fn one_agent_handles_several_messages_at_once() {
         vec![json!(1), json!(2)],
     )
     .unwrap();
-    tokio::time::timeout(Duration::from_secs(5), env.start())
+    tokio::time::timeout(Duration::from_secs(5), env.start(pending()))
         .await
         .expect("handlers ran one at a time")
         .unwrap();
@@ -129,12 +130,9 @@ async fn stop_from_outside_ends_the_run_cleanly() {
     };
     env.add("ruminator", Box::new(ruminator), vec![json!(0)])
         .unwrap();
-    let stopper = env.stopper();
-    let (result, ()) = tokio::join!(env.start(), async {
-        reached_ten.await.unwrap();
-        stopper.stop();
-    });
-    result.unwrap();
+    env.start(async { reached_ten.await.unwrap() })
+        .await
+        .unwrap();
 
     let lines = log.lines();
     let thoughts: Vec<u64> = lines
@@ -166,7 +164,7 @@ async fn a_failing_handler_stops_the_run_with_its_error() {
     let mut env = Environment::new(log.clone());
     env.add("faulty", Box::new(Faulty), vec![json!(null)])
         .unwrap();
-    let error = env.start().await.unwrap_err();
+    let error = env.start(pending()).await.unwrap_err();
     assert!(format!("{error:#}").contains("unknown agent \"nobody\""));
     assert_eq!(
         events(&log.lines()),
@@ -199,7 +197,7 @@ async fn a_log_that_cannot_be_written_fails_the_run() {
     let error = config
         .environment(Broken)
         .unwrap()
-        .start()
+        .start(pending())
         .await
         .unwrap_err();
     assert!(format!("{error:#}").contains("disk full"));
