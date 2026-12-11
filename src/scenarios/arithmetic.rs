@@ -1,0 +1,64 @@
+//! The first scenario: an asker sends numbers to an adder, the adder answers
+//! with their sum, and the asker stops the run.
+
+use anyhow::Context as _;
+use async_trait::async_trait;
+use serde::Deserialize;
+
+use crate::{Agent, Context, Message};
+
+/// Acts on a thought `{to, numbers}` by sending `numbers` to `to`. Stops the
+/// run on the first answer.
+pub struct Asker;
+
+#[derive(Deserialize)]
+struct Ask {
+    to: String,
+    numbers: Vec<i64>,
+}
+
+#[async_trait(?Send)]
+impl Agent for Asker {
+    async fn handle(&self, message: Message, ctx: &Context) -> anyhow::Result<()> {
+        if message.is_thought() {
+            let Ask { to, numbers } = serde_json::from_value(message.payload)?;
+            ctx.send(&to, numbers)
+        } else {
+            ctx.log(serde_json::json!({ "answer": message.payload, "from": message.from }));
+            ctx.stop();
+            Ok(())
+        }
+    }
+}
+
+/// Answers a list of whole numbers, such as `[2, 3]`, with their sum, `5`.
+pub struct Adder;
+
+#[async_trait(?Send)]
+impl Agent for Adder {
+    async fn handle(&self, message: Message, ctx: &Context) -> anyhow::Result<()> {
+        let numbers: Vec<i64> =
+            serde_json::from_value(message.payload).context("expected a list of whole numbers")?;
+        ctx.send(&message.from, sum(&numbers)?)
+    }
+}
+
+fn sum(numbers: &[i64]) -> anyhow::Result<i64> {
+    numbers
+        .iter()
+        .try_fold(0i64, |total, &n| total.checked_add(n))
+        .context("the sum overflows")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sum;
+
+    #[test]
+    fn sums() {
+        assert_eq!(sum(&[2, 3]).unwrap(), 5);
+        assert_eq!(sum(&[1, 2, -4]).unwrap(), -1);
+        assert_eq!(sum(&[]).unwrap(), 0);
+        assert!(sum(&[i64::MAX, 1]).is_err());
+    }
+}
