@@ -26,7 +26,7 @@ cargo tauri build   # a packaged app, in target/release/bundle
 
 On Linux, Tauri needs WebKitGTK and friends first: see [Tauri's prerequisites](https://tauri.app/start/prerequisites/).
 
-Load a configuration (the same YAML file as above), or pass its path to the app as its one argument, then press **Run**. Run stays disabled until a configuration is loaded. The agents run natively, on a thread of their own, exactly as in the CLI, and each episode writes its JSONL log to the app's log folder (the transcript ends with its path). The ⚙ button opens the properties: a **General** tab (a default model name, not used yet) and, once a configuration is loaded, a **Configuration** tab showing its agents.
+Load a configuration (the same YAML file as above), or pass its path to the app as its one argument, then press **Run**. Run stays disabled until a configuration is loaded. The agents run natively, on a thread of their own, exactly as in the CLI, and each episode writes its JSONL log to the app's log folder (the transcript ends with its path). Each agent gets its own color from a fixed palette (primary colors first) and the agents alternate between the left and right sides, so a configuration looks the same every run. The ⚙ button, or Cmd+, (Ctrl+, off macOS), opens the properties: a **General** tab (a default model name, not used yet) and, once a configuration is loaded, a **Configuration** tab showing its agents.
 
 ```mermaid
 flowchart LR

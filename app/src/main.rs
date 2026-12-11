@@ -40,6 +40,47 @@ struct Finished {
 /// The name of the transcript entries that are the app's, not an agent's.
 const NOTICE: &str = "notice";
 
+/// The agents' colors, as (bubble, text), in the order they are handed
+/// out: the primary colors first, then the secondary ones, then a few
+/// more. Fixed, so the same configuration looks the same every run. Each
+/// is dark or bright enough to read on both the light and dark themes.
+const PALETTE: [(&str, &str); 10] = [
+    ("#d32f2f", "#ffffff"), // red
+    ("#1565c0", "#ffffff"), // blue
+    ("#fbc02d", "#1f2328"), // yellow
+    ("#2e7d32", "#ffffff"), // green
+    ("#ef6c00", "#ffffff"), // orange
+    ("#6a1b9a", "#ffffff"), // purple
+    ("#00838f", "#ffffff"), // teal
+    ("#c2185b", "#ffffff"), // pink
+    ("#6d4c41", "#ffffff"), // brown
+    ("#546e7a", "#ffffff"), // slate
+];
+
+/// Where each agent's bubbles sit and their colors. The agents come in
+/// the configuration's order (alphabetical by name): the nth gets the nth
+/// color, wrapping around, and the sides alternate, left first, so they
+/// split evenly between left and right.
+fn names<'a>(agents: impl Iterator<Item = &'a String>) -> Names {
+    let notice = Look::at(Position::Center)
+        .background("transparent")
+        .foreground("var(--rc-muted)");
+    agents
+        .enumerate()
+        .fold(Names::none().name(NOTICE, notice), |names, (i, agent)| {
+            let (background, foreground) = PALETTE[i % PALETTE.len()];
+            let side = if i % 2 == 0 {
+                Position::Left
+            } else {
+                Position::Right
+            };
+            names.name(
+                agent.as_str(),
+                Look::at(side).background(background).foreground(foreground),
+            )
+        })
+}
+
 #[component]
 fn App() -> impl IntoView {
     let loaded = RwSignal::new(None::<Loaded>);
@@ -49,12 +90,22 @@ fn App() -> impl IntoView {
     let settings = RwSignal::new(Settings::default());
     let show_properties = RwSignal::new(false);
 
-    let names = Names::none().name(
-        NOTICE,
-        Look::at(Position::Center)
-            .background("transparent")
-            .foreground("var(--rc-muted)"),
-    );
+    // Each agent's side and color follow from the loaded configuration.
+    let names = Signal::derive(move || {
+        loaded.with(|loaded| names(loaded.iter().flat_map(|l| l.config.agents.keys())))
+    });
+
+    // Cmd+, on macOS, Ctrl+, elsewhere: the usual shortcut for settings.
+    // Escape closes them, wherever the focus is.
+    let shortcut = window_event_listener(leptos::ev::keydown, move |ev| {
+        if ev.key() == "," && (ev.meta_key() || ev.ctrl_key()) && !ev.alt_key() {
+            ev.prevent_default();
+            show_properties.set(true);
+        } else if ev.key() == "Escape" {
+            show_properties.set(false);
+        }
+    });
+    on_cleanup(move || shortcut.remove());
 
     // Entry ids only need to be unique within the transcript.
     let notice = move |text: String| {
