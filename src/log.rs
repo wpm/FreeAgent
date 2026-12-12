@@ -19,6 +19,13 @@ pub enum Event {
     Start,
     /// An agent sent a message (to a peer, or to itself as a thought).
     Send { message: Message },
+    /// An agent set a timer: `payload` will become one of its thoughts
+    /// after `delay_ms` milliseconds, unless the run stops first.
+    Timer {
+        agent: String,
+        delay_ms: u64,
+        payload: Value,
+    },
     /// The environment handed a message to its recipient's handler.
     Deliver { agent: String, id: String },
     /// An agent's own annotation.

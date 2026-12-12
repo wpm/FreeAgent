@@ -48,10 +48,11 @@ flowchart LR
 A run has one **environment** and many **agents**. A referee, when a game needs one, is just an agent.
 
 - **One kind of message**: `{id, from, to, payload}`, where the payload is any JSON value. An agent may deserialize it into its own types. The id is the sender's name and its own count (`asker/2`).
-- **Thoughts are messages to yourself.** Each agent has a received queue and a thought queue; `ctx.think(p)` is `ctx.send(own_name, p)`. Acting on its own initiative is just handling thoughts.
-- **Inception.** The configuration can give an agent initial thoughts. The program adds every agent, then awaits `start`, which puts those thoughts on the queues and runs until the run stops. There is no ready barrier: queues buffer.
-- **One loop, one thread.** The environment treats every agent's received and thought queues alike, and starts a handler call for each message as it arrives, so many calls are in flight at once, several per agent if need be. They are concurrent, not parallel: all of them run inside one future on one thread, which is the simplest design and needs no `Arc` or locks. Revisit it if agents start blocking each other. The environment does not coordinate an agent's thoughts with its input; if a message can go stale, the agent decides.
-- **Context.** A handler gets `send` (its only act in the world), `log` (an annotation for the run log, seen by no agent) and `stop`. Agents cannot start a run.
+- **Thoughts are messages to yourself.** Each agent has one queue, holding received messages and thoughts together in the order they were sent; each message still says which it is (`from == to` is a thought). `ctx.think(p)` is `ctx.send(own_name, p)`. Acting on its own initiative is just handling thoughts.
+- **Inception.** The configuration can give an agent initial thoughts. The program adds every agent, then awaits `start`, which puts those thoughts on the agents' queues and runs until the run stops. There is no ready barrier: queues buffer.
+- **One loop, one thread.** The environment takes from every agent's queue, and starts a handler call for each message as it arrives, so many calls are in flight at once, several per agent if need be. They are concurrent, not parallel: all of them run inside one future on one thread, which is the simplest design and needs no `Arc` or locks. Revisit it if agents start blocking each other. The environment does not coordinate an agent's thoughts with its input; if a message can go stale, the agent decides.
+- **Timers are delayed thoughts.** `ctx.think_after(delay, p)` puts `p` on the agent's own queue as a thought once `delay` has passed. The central loop keeps every timer in one `tokio_util` `DelayQueue`; a due timer becomes an ordinary thought, sent and logged like any other. Queues never back up (each message gets a handler call as soon as it arrives), so timers need no priority. A timer cannot be cancelled: an agent ignores one it no longer wants, e.g. by a number in its payload. Stop drops timers not yet due.
+- **Context.** A handler gets `send` (its only act in the world), `think` and `think_after`, `log` (an annotation for the run log, seen by no agent) and `stop`. Agents cannot start a run.
 - **Stop** acts at once: running handlers are cancelled, undelivered messages are dropped, the log is flushed, and the run ends. A run ends only by a stop: from an agent, from outside (Ctrl-C), or because a handler failed.
 - **Agents own their state.** Agents share nothing and know each other only by name, as if on separate machines. Handlers take `&self`. By convention, an agent with mutable state keeps it all in one field of its own struct, such as `state: RefCell<S>`. History, if an agent wants one, is part of that state.
 
@@ -60,19 +61,15 @@ flowchart LR
   subgraph env["environment"]
     L["central loop"]
   end
-  subgraph asker
-    AR[("received")]
-    AT[("thoughts")]
-  end
-  subgraph adder
-    DR[("received")]
-    DT[("thoughts")]
-  end
-  AR & AT & DR & DT --> L
+  AQ[("asker's queue")]
+  DQ[("adder's queue")]
+  AQ & DQ --> L
+  TQ[("timers")]
   L -- "handle(message)" --> H["handlers in flight"]
-  H -- send --> AR & DR
-  H -- think --> AT & DT
-  H -- "send, deliver, log, stop" --> LOG[("JSONL log")]
+  H -- "send, think" --> AQ & DQ
+  H -- think_after --> TQ
+  TQ -- "when due" --> AQ & DQ
+  H -- "send, deliver, timer, log, stop" --> LOG[("JSONL log")]
 ```
 
 ## Configuration
