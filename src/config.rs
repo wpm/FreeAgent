@@ -31,7 +31,7 @@ pub struct Config {
 pub struct AgentConfig {
     /// Which kind of agent, from [`scenarios::build`].
     pub kind: String,
-    /// Inception: what the agent finds on its thought queue at the start.
+    /// Inception: the thoughts the agent finds on its queue at the start.
     #[serde(default)]
     pub thoughts: Vec<Value>,
 }

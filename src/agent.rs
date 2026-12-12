@@ -47,10 +47,10 @@ pub struct Context<'run> {
     run: &'run RunServices,
 }
 
-pub(crate) struct Mailbox {
-    pub(crate) received: UnboundedSender<Message>,
-    pub(crate) thoughts: UnboundedSender<Message>,
-}
+/// An agent's one queue. Received messages and thoughts wait in it
+/// together, in the order they were sent; each still says which it is
+/// ([`Message::is_thought`]).
+pub(crate) type Mailbox = UnboundedSender<Message>;
 
 /// What every context in a run reaches. The run owns it; contexts borrow it.
 pub(crate) struct RunServices {
@@ -91,7 +91,7 @@ impl<'run> Context<'run> {
     }
 
     /// Sends `payload` to the agent named `to`. Sending to yourself is a
-    /// thought: it goes on your own thought queue. After the run has
+    /// thought: it goes on your own queue, like any message you receive. After the run has
     /// stopped, sending does nothing.
     pub fn send(&self, to: &str, payload: impl Serialize) -> anyhow::Result<()> {
         let Some(mailbox) = self.run.mailboxes.get(to) else {
@@ -111,17 +111,12 @@ impl<'run> Context<'run> {
         self.run.logger.event(Event::Send {
             message: message.clone(),
         });
-        let queue = if message.is_thought() {
-            &mailbox.thoughts
-        } else {
-            &mailbox.received
-        };
         // Cannot fail: the queues live as long as the run.
-        let _ = queue.send(message);
+        let _ = mailbox.send(message);
         Ok(())
     }
 
-    /// Puts `payload` on this agent's own thought queue.
+    /// Puts `payload` on this agent's own queue as a thought.
     pub fn think(&self, payload: impl Serialize) -> anyhow::Result<()> {
         self.send(&self.name, payload)
     }

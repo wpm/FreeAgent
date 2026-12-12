@@ -19,8 +19,7 @@ struct Entry {
     agent: Box<dyn Agent>,
     inception: Vec<Value>,
     mailbox: Mailbox,
-    received: UnboundedReceiver<Message>,
-    thoughts: UnboundedReceiver<Message>,
+    queue: UnboundedReceiver<Message>,
 }
 
 /// Holds the agents of one run. Add every agent, then [`start`](Self::start).
@@ -55,7 +54,7 @@ impl Environment {
         self.run
     }
 
-    /// Adds an agent. `inception` is what it will find on its thought queue
+    /// Adds an agent. `inception` is the thoughts it will find on its queue
     /// when the run starts.
     pub fn add(
         &mut self,
@@ -67,18 +66,13 @@ impl Environment {
         if self.entries.iter().any(|e| e.name == name) {
             bail!("two agents are named {name:?}");
         }
-        let (received_tx, received) = unbounded_channel();
-        let (thoughts_tx, thoughts) = unbounded_channel();
+        let (mailbox, queue) = unbounded_channel();
         self.entries.push(Entry {
             name,
             agent,
             inception,
-            mailbox: Mailbox {
-                received: received_tx,
-                thoughts: thoughts_tx,
-            },
-            received,
-            thoughts,
+            mailbox,
+            queue,
         });
         Ok(())
     }
@@ -86,9 +80,9 @@ impl Environment {
     /// Starts the run, and returns once it has stopped and its log is
     /// flushed. The run stops when an agent calls stop, when a handler
     /// fails, or when `stop_when` completes: pass e.g. a Ctrl-C signal, or
-    /// [`std::future::pending`] for no stop from outside. Each agent's inception thoughts go on its thought queue,
-    /// then one loop handles every agent's received and thought queues
-    /// alike, with many handler calls in flight at once.
+    /// [`std::future::pending`] for no stop from outside. Each agent's inception thoughts go on its queue, then
+    /// one loop takes from every agent's queue, received messages and
+    /// thoughts alike, with many handler calls in flight at once.
     ///
     /// Everything runs in this one future, on one thread: the handler calls
     /// are concurrent, not parallel. That is the simplest design, and it
@@ -102,9 +96,7 @@ impl Environment {
         let mut inceptions = Vec::new();
         for (i, e) in self.entries.into_iter().enumerate() {
             mailboxes.insert(e.name.clone(), e.mailbox);
-            for queue in [e.received, e.thoughts] {
-                queues.push(UnboundedReceiverStream::new(queue).map(move |m| (i, m)));
-            }
+            queues.push(UnboundedReceiverStream::new(e.queue).map(move |m| (i, m)));
             agents.push((e.name, e.agent));
             inceptions.push(e.inception);
         }
