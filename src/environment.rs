@@ -8,9 +8,10 @@ use serde_json::Value;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use tokio_stream::wrappers::UnboundedReceiverStream;
 use tokio_util::sync::CancellationToken;
+use tokio_util::time::DelayQueue;
 use uuid::Uuid;
 
-use crate::agent::{Mailbox, RunServices};
+use crate::agent::{Mailbox, RunServices, Timer};
 use crate::log::{Event, Logger};
 use crate::{Agent, Context, Message};
 
@@ -19,8 +20,7 @@ struct Entry {
     agent: Box<dyn Agent>,
     inception: Vec<Value>,
     mailbox: Mailbox,
-    received: UnboundedReceiver<Message>,
-    thoughts: UnboundedReceiver<Message>,
+    queue: UnboundedReceiver<Message>,
 }
 
 /// Holds the agents of one run. Add every agent, then [`start`](Self::start).
@@ -55,7 +55,7 @@ impl Environment {
         self.run
     }
 
-    /// Adds an agent. `inception` is what it will find on its thought queue
+    /// Adds an agent. `inception` is the thoughts it will find on its queue
     /// when the run starts.
     pub fn add(
         &mut self,
@@ -67,18 +67,13 @@ impl Environment {
         if self.entries.iter().any(|e| e.name == name) {
             bail!("two agents are named {name:?}");
         }
-        let (received_tx, received) = unbounded_channel();
-        let (thoughts_tx, thoughts) = unbounded_channel();
+        let (mailbox, queue) = unbounded_channel();
         self.entries.push(Entry {
             name,
             agent,
             inception,
-            mailbox: Mailbox {
-                received: received_tx,
-                thoughts: thoughts_tx,
-            },
-            received,
-            thoughts,
+            mailbox,
+            queue,
         });
         Ok(())
     }
@@ -86,9 +81,11 @@ impl Environment {
     /// Starts the run, and returns once it has stopped and its log is
     /// flushed. The run stops when an agent calls stop, when a handler
     /// fails, or when `stop_when` completes: pass e.g. a Ctrl-C signal, or
-    /// [`std::future::pending`] for no stop from outside. Each agent's inception thoughts go on its thought queue,
-    /// then one loop handles every agent's received and thought queues
-    /// alike, with many handler calls in flight at once.
+    /// [`std::future::pending`] for no stop from outside. Each agent's inception thoughts go on its queue, then
+    /// one loop takes from every agent's queue, received messages and
+    /// thoughts alike, with many handler calls in flight at once. The same
+    /// loop keeps the run's timers (see [`Context::think_after`]) and puts
+    /// each on its agent's queue when it is due.
     ///
     /// Everything runs in this one future, on one thread: the handler calls
     /// are concurrent, not parallel. That is the simplest design, and it
@@ -102,20 +99,22 @@ impl Environment {
         let mut inceptions = Vec::new();
         for (i, e) in self.entries.into_iter().enumerate() {
             mailboxes.insert(e.name.clone(), e.mailbox);
-            for queue in [e.received, e.thoughts] {
-                queues.push(UnboundedReceiverStream::new(queue).map(move |m| (i, m)));
-            }
+            queues.push(UnboundedReceiverStream::new(e.queue).map(move |m| (i, m)));
             agents.push((e.name, e.agent));
             inceptions.push(e.inception);
         }
+        let (timers_tx, mut new_timers) = unbounded_channel::<Timer>();
+        let mut timers = DelayQueue::new();
         let run = RunServices {
             mailboxes,
             logger: self.logger,
+            timers: timers_tx,
             stopped: CancellationToken::new(),
         };
         let contexts: Vec<Context> = agents
             .iter()
-            .map(|(name, _)| Context::new(name, &run))
+            .enumerate()
+            .map(|(i, (name, _))| Context::new(i, name, &run))
             .collect();
 
         run.logger.event(Event::Start);
@@ -148,6 +147,18 @@ impl Environment {
                         break Err(e.context(format!("{agent} failed handling {id}")));
                     }
                 }
+                // A new timer is filed at once, so one set while the
+                // loop is busy is still due when it was meant to be.
+                Some(timer) = new_timers.recv() => {
+                    timers.insert_at((timer.agent, timer.payload), timer.due);
+                }
+                // A due timer becomes an ordinary thought on its agent's
+                // queue, sent and logged like any other.
+                Some(expired) = timers.next(), if !timers.is_empty() => {
+                    let (i, payload) = expired.into_inner();
+                    // Cannot fail: the name is the agent's own.
+                    let _ = contexts[i].think(payload);
+                }
                 Some((i, message)) = queues.next() => {
                     // A handler polled just now may have stopped the run.
                     if run.is_stopped() {
@@ -162,8 +173,9 @@ impl Environment {
             }
         };
         // Stop acts now: cancel handlers still running, drop undelivered
-        // messages, then flush the log.
+        // messages and timers not yet due, then flush the log.
         drop(in_flight);
+        drop(timers);
         drop(queues);
         drop(contexts);
         run.logger.finish()?;

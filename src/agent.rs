@@ -1,11 +1,13 @@
 use std::cell::Cell;
 use std::collections::HashMap;
+use std::time::Duration;
 
 use anyhow::bail;
 use async_trait::async_trait;
 use serde::Serialize;
 use serde_json::Value;
 use tokio::sync::mpsc::UnboundedSender;
+use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use crate::Message;
@@ -30,7 +32,8 @@ pub trait Agent {
 
 /// Passed to every [`Agent::handle`] call: the agent's name, plus the
 /// framework services it acts through ([`send`](Self::send),
-/// [`think`](Self::think), [`log`](Self::log) and [`stop`](Self::stop)).
+/// [`think`](Self::think), [`think_after`](Self::think_after),
+/// [`log`](Self::log) and [`stop`](Self::stop)).
 ///
 /// The agent's own state lives in the agent struct, not here. A context is
 /// passed in rather than stored in the agent because it needs the run's
@@ -42,20 +45,33 @@ pub trait Agent {
 /// borrows, so its message counter is shared by all of that agent's calls
 /// in flight and message ids never repeat.
 pub struct Context<'run> {
+    /// This agent's place in the run, which is how a timer finds it again.
+    index: usize,
     name: String,
     sent: Cell<u64>,
     run: &'run RunServices,
 }
 
-pub(crate) struct Mailbox {
-    pub(crate) received: UnboundedSender<Message>,
-    pub(crate) thoughts: UnboundedSender<Message>,
+/// An agent's one queue. Received messages and thoughts wait in it
+/// together, in the order they were sent; each still says which it is
+/// ([`Message::is_thought`]).
+pub(crate) type Mailbox = UnboundedSender<Message>;
+
+/// A thought waiting for its time: when `due` comes, the environment puts
+/// `payload` on agent `agent`'s queue as a thought.
+pub(crate) struct Timer {
+    pub(crate) agent: usize,
+    pub(crate) due: Instant,
+    pub(crate) payload: Value,
 }
 
 /// What every context in a run reaches. The run owns it; contexts borrow it.
 pub(crate) struct RunServices {
     pub(crate) mailboxes: HashMap<String, Mailbox>,
     pub(crate) logger: Logger,
+    /// Where [`Context::think_after`] sends new timers, for the
+    /// environment's loop to keep until they are due.
+    pub(crate) timers: UnboundedSender<Timer>,
     pub(crate) stopped: CancellationToken,
 }
 
@@ -77,8 +93,9 @@ impl RunServices {
 }
 
 impl<'run> Context<'run> {
-    pub(crate) fn new(name: &str, run: &'run RunServices) -> Self {
+    pub(crate) fn new(index: usize, name: &str, run: &'run RunServices) -> Self {
         Context {
+            index,
             name: name.to_owned(),
             sent: Cell::new(0),
             run,
@@ -91,7 +108,7 @@ impl<'run> Context<'run> {
     }
 
     /// Sends `payload` to the agent named `to`. Sending to yourself is a
-    /// thought: it goes on your own thought queue. After the run has
+    /// thought: it goes on your own queue, like any message you receive. After the run has
     /// stopped, sending does nothing.
     pub fn send(&self, to: &str, payload: impl Serialize) -> anyhow::Result<()> {
         let Some(mailbox) = self.run.mailboxes.get(to) else {
@@ -111,19 +128,38 @@ impl<'run> Context<'run> {
         self.run.logger.event(Event::Send {
             message: message.clone(),
         });
-        let queue = if message.is_thought() {
-            &mailbox.thoughts
-        } else {
-            &mailbox.received
-        };
         // Cannot fail: the queues live as long as the run.
-        let _ = queue.send(message);
+        let _ = mailbox.send(message);
         Ok(())
     }
 
-    /// Puts `payload` on this agent's own thought queue.
+    /// Puts `payload` on this agent's own queue as a thought.
     pub fn think(&self, payload: impl Serialize) -> anyhow::Result<()> {
         self.send(&self.name, payload)
+    }
+
+    /// Puts `payload` on this agent's own queue as a thought once `delay`
+    /// has passed, unless the run stops first. The delay counts from this
+    /// call. A timer cannot be cancelled: an agent that no longer wants one
+    /// recognizes it when it arrives (by a number it put in the payload,
+    /// say) and ignores it. After the run has stopped, this does nothing.
+    pub fn think_after(&self, delay: Duration, payload: impl Serialize) -> anyhow::Result<()> {
+        if self.run.is_stopped() {
+            return Ok(());
+        }
+        let payload = serde_json::to_value(payload)?;
+        self.run.logger.event(Event::Timer {
+            agent: self.name.clone(),
+            delay_ms: u64::try_from(delay.as_millis()).unwrap_or(u64::MAX),
+            payload: payload.clone(),
+        });
+        // Cannot fail: the loop keeps the receiver as long as the run.
+        let _ = self.run.timers.send(Timer {
+            agent: self.index,
+            due: Instant::now() + delay,
+            payload,
+        });
+        Ok(())
     }
 
     /// Adds an annotation to the run log. Not an act in the world: no agent

@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::future::pending;
 use std::io::Write;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -201,4 +202,97 @@ async fn a_log_that_cannot_be_written_fails_the_run() {
         .await
         .unwrap_err();
     assert!(format!("{error:#}").contains("disk full"));
+}
+
+/// Sets timers on its first thought and records when each thought arrives,
+/// in seconds since the run began. Stops on the last timer.
+struct Sleeper {
+    began: tokio::time::Instant,
+    seen: Rc<RefCell<Vec<(String, u64)>>>,
+}
+
+#[async_trait(?Send)]
+impl Agent for Sleeper {
+    async fn handle(&self, message: Message, ctx: &Context) -> anyhow::Result<()> {
+        let what = message.payload.as_str().unwrap().to_owned();
+        let at = self.began.elapsed().as_secs();
+        self.seen.borrow_mut().push((what.clone(), at));
+        match what.as_str() {
+            "go" => {
+                ctx.think_after(Duration::from_secs(30), "late")?;
+                ctx.think_after(Duration::from_secs(10), "early")?;
+                ctx.think("now")?;
+            }
+            "late" => ctx.stop(),
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn timers_become_thoughts_when_due() {
+    let log = Buffer::default();
+    let mut env = Environment::new(log.clone());
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let sleeper = Sleeper {
+        began: tokio::time::Instant::now(),
+        seen: seen.clone(),
+    };
+    env.add("sleeper", Box::new(sleeper), vec![json!("go")])
+        .unwrap();
+    env.start(pending()).await.unwrap();
+
+    let seen = seen.borrow();
+    let seen: Vec<(&str, u64)> = seen.iter().map(|(w, t)| (w.as_str(), *t)).collect();
+    assert_eq!(seen, [("go", 0), ("now", 0), ("early", 10), ("late", 30)]);
+
+    let lines = log.lines();
+    let timers: Vec<(&Value, &Value)> = lines
+        .iter()
+        .filter(|l| l["event"] == "timer")
+        .map(|l| (&l["payload"], &l["delay_ms"]))
+        .collect();
+    assert_eq!(
+        timers,
+        [
+            (&json!("late"), &json!(30_000)),
+            (&json!("early"), &json!(10_000))
+        ]
+    );
+    // A due timer is sent and delivered like any other thought.
+    let late = lines
+        .iter()
+        .find(|l| l["event"] == "send" && l["message"]["payload"] == "late")
+        .unwrap();
+    assert_eq!(late["message"]["from"], "sleeper");
+    assert_eq!(late["message"]["to"], "sleeper");
+}
+
+/// Sets an hour's timer and stops at once.
+struct Impatient;
+
+#[async_trait(?Send)]
+impl Agent for Impatient {
+    async fn handle(&self, _: Message, ctx: &Context) -> anyhow::Result<()> {
+        ctx.think_after(Duration::from_secs(3600), "never")?;
+        ctx.stop();
+        Ok(())
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn stop_drops_timers_not_yet_due() {
+    let log = Buffer::default();
+    let mut env = Environment::new(log.clone());
+    env.add("impatient", Box::new(Impatient), vec![json!("go")])
+        .unwrap();
+    let began = tokio::time::Instant::now();
+    env.start(pending()).await.unwrap();
+
+    assert!(began.elapsed() < Duration::from_secs(3600));
+    assert_eq!(
+        events(&log.lines()),
+        ["start", "send", "deliver", "timer", "stop"]
+    );
 }

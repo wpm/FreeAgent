@@ -133,7 +133,7 @@ fn App() -> impl IntoView {
                 Event::Error { agent, id, error } => {
                     notice(format!("**{agent} failed handling {id}:** {error}"))
                 }
-                Event::Start | Event::Deliver { .. } | Event::Log { .. } => {}
+                Event::Start | Event::Deliver { .. } | Event::Log { .. } | Event::Timer { .. } => {}
             })
             .await;
             tauri::listen("open-properties", move |()| show_properties.set(true)).await;
