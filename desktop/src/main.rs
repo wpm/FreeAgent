@@ -22,13 +22,16 @@ use std::time::SystemTime;
 use free_agent::Event;
 use free_agent::config::Config;
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::menu::{Menu, MenuItem, MenuItemKind, PredefinedMenuItem};
+use tauri::{AppHandle, Emitter, Manager, State, Wry};
 use tauri_plugin_dialog::DialogExt;
 
 /// Each event of the running episode, as an [`Event`].
 const EVENT: &str = "episode-event";
 /// The episode has stopped, with a [`Finished`].
 const FINISHED: &str = "episode-finished";
+/// The reader chose Settings… from the menu, or pressed its shortcut.
+const OPEN_PROPERTIES: &str = "open-properties";
 
 /// The configuration the app runs, and the file it came from.
 #[derive(Clone, Serialize)]
@@ -154,9 +157,31 @@ fn log_file(app: &AppHandle) -> anyhow::Result<PathBuf> {
     Ok(dir.join(format!("{time}.jsonl")))
 }
 
+/// The platform's default menu, plus Settings… under the shortcut that is
+/// standard for it: Cmd+, on macOS, Ctrl+, elsewhere.
+fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
+    let menu = Menu::default(app)?;
+    let settings = MenuItem::with_id(app, OPEN_PROPERTIES, "Settings…", true, Some("CmdOrCtrl+,"))?;
+    let separator = PredefinedMenuItem::separator(app)?;
+    // Where each platform keeps settings: in the app menu after About on
+    // macOS; at the top of the first menu elsewhere (File on Windows,
+    // Edit on Linux).
+    let position = if cfg!(target_os = "macos") { 2 } else { 0 };
+    if let Some(MenuItemKind::Submenu(submenu)) = menu.items()?.into_iter().next() {
+        submenu.insert_items(&[&settings, &separator], position)?;
+    }
+    Ok(menu)
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .menu(menu)
+        .on_menu_event(|app, event| {
+            if event.id() == OPEN_PROPERTIES {
+                let _ = app.emit(OPEN_PROPERTIES, ());
+            }
+        })
         .manage(AppState::default())
         .setup(|app| {
             if let Some(path) = std::env::args_os().nth(1)
