@@ -13,6 +13,10 @@ use serde::Deserialize;
 pub const KINDS: &[&str] = &["asker", "adder"];
 
 /// Builds an actor of one of [`KINDS`].
+///
+/// # Errors
+///
+/// When `kind` is not one of [`KINDS`].
 pub fn build(kind: &str) -> anyhow::Result<Box<dyn Actor>> {
     Ok(match kind {
         "asker" => Box::new(Asker),

@@ -1,3 +1,5 @@
+//! The one kind of message, for peers and thoughts alike.
+
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -8,13 +10,16 @@ use serde_json::Value;
 pub struct Message {
     /// Unique within a run: the sender's name and its own count, e.g. `asker/1`.
     pub id: String,
+    /// The sender's name.
     pub from: String,
+    /// The recipient's name: the sender's own, for a thought.
     pub to: String,
     /// Anything serializable. Actors may deserialize it into their own types.
     pub payload: Value,
 }
 
 impl Message {
+    /// Whether this is a thought: a message its sender sent to itself.
     pub fn is_thought(&self) -> bool {
         self.from == self.to
     }

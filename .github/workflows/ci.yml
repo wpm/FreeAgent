@@ -35,4 +35,9 @@ jobs:
       # shared types it uses, for wasm32.
       - run: cargo clippy -p free-agent-gui-ui --target wasm32-unknown-unknown -- -D warnings
       - run: cargo test --workspace
+      # Docs build with warnings as errors: broken intra-doc links, bad
+      # code blocks and the like fail CI.
+      - run: cargo doc --workspace --no-deps
+        env:
+          RUSTDOCFLAGS: -D warnings
       - run: cargo run -p free-agent-adder -- run apps/adder/adder.yaml

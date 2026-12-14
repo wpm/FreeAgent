@@ -1,3 +1,5 @@
+//! Runs the Adder configuration end to end.
+
 use std::future::pending;
 use std::io::Write;
 use std::sync::{Arc, Mutex};

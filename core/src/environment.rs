@@ -1,3 +1,5 @@
+//! The [`Environment`]: one run of many actors, from start to stop.
+
 use std::collections::HashMap;
 use std::io::Write;
 
@@ -45,6 +47,11 @@ impl Environment {
     /// An environment holding the actors `config` describes, ready to
     /// start. `build` makes each actor from the kind its configuration
     /// names; the kinds are the program's own, such as an app's.
+    ///
+    /// # Errors
+    ///
+    /// When `build` fails for an actor (the error names it), or two
+    /// actors have one name.
     pub fn from_config(
         config: &Config,
         build: impl Fn(&str) -> anyhow::Result<Box<dyn Actor>>,
@@ -73,6 +80,10 @@ impl Environment {
 
     /// Adds an actor. `inception` is the thoughts it will find on its queue
     /// when the run starts.
+    ///
+    /// # Errors
+    ///
+    /// When an actor already has this name.
     pub fn add(
         &mut self,
         name: impl Into<String>,
@@ -97,8 +108,8 @@ impl Environment {
     /// Starts the run, and returns once it has stopped and its log is
     /// flushed. The run stops when an actor calls stop, when a handler
     /// fails, or when `stop_when` completes: pass e.g. a Ctrl-C signal, or
-    /// [`std::future::pending`] for no stop from outside. Each actor's inception thoughts go on its queue, then
-    /// one loop takes from every actor's queue, received messages and
+    /// [`std::future::pending`] for no stop from outside. Each actor's
+    /// inception thoughts go on its queue, then one loop takes from every actor's queue, received messages and
     /// thoughts alike, with many handler calls in flight at once. The same
     /// loop keeps the run's timers (see [`Context::think_after`]) and puts
     /// each on its actor's queue when it is due.
@@ -107,6 +118,11 @@ impl Environment {
     /// are concurrent, not parallel. That is the simplest design, and it
     /// needs no `Arc` or locks; revisit it if actors start blocking each
     /// other.
+    ///
+    /// # Errors
+    ///
+    /// The first handler error, which stops the run, or the first error
+    /// writing the log.
     pub async fn start(self, stop_when: impl Future<Output = ()>) -> anyhow::Result<()> {
         let mut stop_when = std::pin::pin!(stop_when);
         let mut actors: Vec<(String, Box<dyn Actor>)> = Vec::new();

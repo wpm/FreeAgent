@@ -78,6 +78,10 @@ impl ModelInfo {
 
     /// Everything the provider says about the model beyond its id, as
     /// YAML for people to read: empty when it says nothing more.
+    ///
+    /// # Panics
+    ///
+    /// Never: any JSON value can be written as YAML.
     pub fn details(&self) -> String {
         if self.extra.is_empty() {
             String::new()
