@@ -1475,16 +1475,15 @@ dependencies = [
  "anyhow",
  "async-trait",
  "clap",
+ "free-agent-types",
  "futures",
  "humantime",
  "serde",
  "serde_json",
- "serde_yaml_ng",
  "tokio",
  "tokio-stream",
  "tokio-util",
  "uuid",
- "web-time",
 ]
 
 [[package]]
@@ -1492,7 +1491,7 @@ name = "free-agent-app"
 version = "0.0.0"
 dependencies = [
  "console_error_panic_hook",
- "free-agent",
+ "free-agent-types",
  "js-sys",
  "leptos",
  "leptos-rich-chat",
@@ -1535,6 +1534,16 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+]
+
+[[package]]
+name = "free-agent-types"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
 ]
 
 [[package]]

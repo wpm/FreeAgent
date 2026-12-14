@@ -3,7 +3,7 @@ use std::io::Write;
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
-use free_agent::config::Config;
+use free_agent::{Config, Environment};
 
 #[derive(Parser)]
 #[command(
@@ -37,7 +37,7 @@ async fn main() -> anyhow::Result<()> {
                 Some(path) => Box::new(File::create(path)?),
                 None => Box::new(std::io::stdout()),
             };
-            let env = config.environment(out)?;
+            let env = Environment::from_config(&config, out)?;
             env.start(async {
                 // If Ctrl-C cannot be watched, only an agent can stop the run.
                 if tokio::signal::ctrl_c().await.is_err() {

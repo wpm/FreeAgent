@@ -8,8 +8,9 @@ repository = "https://github.com/wpm/FreeAgent"
 publish = false
 
 [dependencies]
-# For its types only; the agents run in the desktop app, natively.
-free-agent = { path = "..", default-features = false }
+# The agents run in the desktop app, natively; the front end needs only
+# the data they report.
+free-agent-types = { path = "../types" }
 leptos = { version = "0.8", features = ["csr"] }
 leptos-rich-chat = "0.2"
 js-sys = "0.3"

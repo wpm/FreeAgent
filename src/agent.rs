@@ -10,8 +10,8 @@ use tokio::sync::mpsc::UnboundedSender;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-use crate::Message;
-use crate::log::{Event, Logger};
+use crate::log::Logger;
+use crate::{Event, Message};
 
 /// An agent: given one message, it may send any number of messages.
 ///

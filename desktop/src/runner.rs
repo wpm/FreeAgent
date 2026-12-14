@@ -8,8 +8,7 @@
 use std::io::Write;
 use std::thread::JoinHandle;
 
-use free_agent::Event;
-use free_agent::config::Config;
+use free_agent::{Config, Environment, Event};
 use tokio::sync::oneshot;
 
 /// A running episode. Dropping it, or calling [`stop`](Self::stop), stops
@@ -61,7 +60,7 @@ pub fn start(
                 .map_err(anyhow::Error::from)
                 .and_then(|runtime| {
                     runtime.block_on(async {
-                        let mut env = config.environment(log)?;
+                        let mut env = Environment::from_config(&config, log)?;
                         env.observe(on_event);
                         env.start(async {
                             // A stop, or the sender dropped, ends the run.

@@ -43,6 +43,8 @@ flowchart LR
   T --> LOG[("JSONL log")]
 ```
 
+The front end shares only data with the agents' side: `Message`, `Event` and `Config` live in the small `types` crate (`free-agent-types`), which builds for wasm32 and which the library re-exports. The library itself is native only.
+
 ### Choosing a model
 
 The `models` crate is the part of a model picker below the UI: OpenAI-compatible endpoints (a built-in set plus your own), each one's model list (cached, refreshed in the background, with health), and remembered choices. See [models/README.md](models/README.md).
