@@ -76,7 +76,8 @@ flowchart LR
 The `model-discovery` crate is the part of a model picker below the UI: OpenAI-compatible endpoints (a built-in set plus your own), each one's model list (cached, refreshed in the background, with health), and remembered choices. See [docs/models.md](docs/models.md).
 
 ```sh
-cargo run -p free-agent --bin free-agent-models -- check
+MODEL_DISCOVERY_APP=free-agent MODEL_DISCOVERY_KEYCHAIN_SERVICE=io.github.wpm.free-agent \
+  cargo run -p model-discovery --features cli -- check
 ```
 
 ## Model

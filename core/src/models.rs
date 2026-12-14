@@ -1,7 +1,9 @@
 //! Free Agent's wiring for [`model_discovery`], which chooses an LLM for
 //! an actor: where Free Agent keeps its settings and catalog, and which
-//! keychain service holds its API keys. The CLI and the desktop app both
-//! use these, so they share one set of endpoints, recent choices and keys.
+//! keychain service holds its API keys. The desktop app uses these, and
+//! the `model-discovery` CLI does when given `--app free-agent --service
+//! io.github.wpm.free-agent`, so they share one set of endpoints, recent
+//! choices and keys.
 
 use model_discovery::Files;
 #[cfg(feature = "os-keychain")]

@@ -1474,12 +1474,10 @@ version = "0.0.0"
 dependencies = [
  "anyhow",
  "async-trait",
- "clap",
  "free-agent-types",
  "futures",
  "humantime",
  "model-discovery",
- "secrecy",
  "serde",
  "serde_json",
  "serde_yaml_ng",
@@ -2970,8 +2968,10 @@ name = "model-discovery"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "clap",
  "dirs 6.0.0",
  "futures",
+ "humantime",
  "humantime-serde",
  "keyring",
  "reqwest 0.12.28",

@@ -63,6 +63,8 @@
 //! - `os-keychain` (default): keys in the OS credential store, through
 //!   [`keyring`](https://docs.rs/keyring) ([`secret::os`]). Without it,
 //!   keys come from the environment alone.
+//! - `cli`: the `model-discovery` command line program, which lists,
+//!   checks, pings and chooses models from a terminal.
 
 #![warn(missing_docs)]
 

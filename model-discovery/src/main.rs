@@ -1,7 +1,10 @@
-//! `free-agent-models`: pick an LLM for an actor from the command line,
-//! proving the `model-discovery` crate end to end with Free Agent's
-//! settings, catalog and keys. It prints a `ModelSpec` as YAML, ready to
-//! paste into an actor's configuration.
+//! `model-discovery`: choose an LLM from the command line. It lists the
+//! endpoints, checks them, lists and pings their models, keeps API keys in
+//! the OS keychain, and prints the chosen model's `ModelSpec` as YAML,
+//! ready to paste into a configuration file.
+//!
+//! Build it with the `cli` feature: `cargo install model-discovery
+//! --features cli`.
 
 use std::io::BufRead;
 use std::path::PathBuf;
@@ -9,20 +12,37 @@ use std::time::SystemTime;
 
 use anyhow::{Context as _, bail};
 use clap::{Parser, Subcommand};
-use free_agent::models;
-use model_discovery::secret::KeyName;
+use model_discovery::secret::{KeyName, os};
 use model_discovery::{
     Catalog, Endpoint, Files, Health, Http, Listing, ModelDiscovery, ModelSpec, Origin,
 };
 use secrecy::SecretString;
 
 #[derive(Parser)]
-#[command(version, about = "Choose an LLM for a Free Agent actor")]
+#[command(
+    version,
+    about = "Find the models OpenAI-compatible LLM endpoints offer, and choose one"
+)]
 struct Cli {
-    /// The settings file: your endpoints and recent choices.
+    /// The application whose settings, catalog and keys to use. Its
+    /// settings and catalog are in its folders in the user's config and
+    /// cache folders.
+    #[arg(
+        long,
+        global = true,
+        env = "MODEL_DISCOVERY_APP",
+        default_value = "model-discovery"
+    )]
+    app: String,
+    /// The OS keychain service the API keys are stored under. Defaults to
+    /// the application's name.
+    #[arg(long, global = true, env = "MODEL_DISCOVERY_KEYCHAIN_SERVICE")]
+    service: Option<String>,
+    /// The settings file: your endpoints and recent choices. Overrides
+    /// the application's.
     #[arg(long, global = true)]
     settings: Option<PathBuf>,
-    /// The model-list cache.
+    /// The model-list cache. Overrides the application's.
     #[arg(long, global = true)]
     cache: Option<PathBuf>,
     #[command(subcommand)]
@@ -86,7 +106,8 @@ enum KeyAction {
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
-    let storage = match (cli.settings, cli.cache, models::storage()) {
+    let keys = os::keychain(cli.service.as_deref().unwrap_or(&cli.app));
+    let storage = match (cli.settings, cli.cache, Files::for_app(&cli.app)) {
         (Some(settings), Some(cache), _) => Files::new(settings, cache),
         (settings, cache, Some(default)) => Files::new(
             settings.unwrap_or_else(|| default.settings().to_path_buf()),
@@ -94,7 +115,7 @@ async fn main() -> anyhow::Result<()> {
         ),
         (_, _, None) => bail!(NO_FOLDER),
     };
-    let catalog = Catalog::new(Http::new(models::keychain()), Catalog::DEFAULT_TTL);
+    let catalog = Catalog::new(Http::new(keys.clone()), Catalog::DEFAULT_TTL);
     let mut discovery = ModelDiscovery::open(storage, catalog)?;
     let catalog = discovery.catalog().clone();
     let endpoint = |discovery: &ModelDiscovery<Files>, name: &str| -> anyhow::Result<Endpoint> {
@@ -203,7 +224,7 @@ async fn main() -> anyhow::Result<()> {
                 endpoint: endpoint(&discovery, &name)?,
                 model,
             };
-            let took = Http::new(models::keychain()).ping(&spec).await?;
+            let took = Http::new(keys.clone()).ping(&spec).await?;
             println!("{} answered in {took:.2?}", spec.model);
         }
         Command::Select {
@@ -233,7 +254,7 @@ async fn main() -> anyhow::Result<()> {
             }
         }
         Command::Key { action } => match action {
-            KeyAction::Status { name } => println!("{:?}", models::keychain().status(&name)),
+            KeyAction::Status { name } => println!("{:?}", keys.status(&name)),
             KeyAction::Set { name } => {
                 eprintln!("paste the key for {name}, then press Enter:");
                 let mut line = String::new();
@@ -241,9 +262,9 @@ async fn main() -> anyhow::Result<()> {
                 let key = SecretString::from(line.trim());
                 // The line read is a plain copy of the key: wipe it.
                 secrecy::zeroize::Zeroize::zeroize(&mut line);
-                models::keychain().store(&name, &key)?;
+                keys.store(&name, &key)?;
             }
-            KeyAction::Remove { name } => models::keychain().remove(&name)?,
+            KeyAction::Remove { name } => keys.remove(&name)?,
         },
     }
     Ok(())

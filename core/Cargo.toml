@@ -7,28 +7,19 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/wpm/FreeAgent"
 
 [features]
-default = ["cli", "os-keychain"]
-# The `free-agent-models` command line program.
-cli = ["dep:clap", "os-keychain"]
+default = ["os-keychain"]
 # Keys in the OS credential store: the macOS Keychain, the Windows
 # Credential Manager or the Linux Secret Service. Without it, keys come
 # from the environment alone.
 os-keychain = ["model-discovery/os-keychain"]
 
-[[bin]]
-name = "free-agent-models"
-path = "src/bin/free-agent-models.rs"
-required-features = ["cli"]
-
 [dependencies]
 anyhow = "1"
 async-trait = "0.1"
-clap = { version = "4", features = ["derive"], optional = true }
 free-agent-types = { path = "../types" }
 futures = "0.3"
 humantime = "2"
 model-discovery = { path = "../model-discovery", default-features = false }
-secrecy = "0.10"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_yaml_ng = "0.10"
