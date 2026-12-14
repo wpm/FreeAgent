@@ -27,7 +27,7 @@ pub struct Config {
 #[serde(deny_unknown_fields)]
 pub struct ActorConfig {
     /// Which kind of actor: a name the program running the actors knows,
-    /// such as one of the `free-agent` library's scenarios.
+    /// such as the Adder app's `asker` and `adder`.
     pub kind: String,
     /// Inception: the thoughts the actor finds on its queue at the start.
     #[serde(default)]

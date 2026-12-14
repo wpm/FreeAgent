@@ -1,0 +1,21 @@
+[package]
+name = "free-agent-adder"
+version = "0.0.0"
+edition = "2024"
+description = "The first Free Agent app: an asker sends numbers to an adder, which answers with their sum"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/wpm/FreeAgent"
+publish = false
+
+[[bin]]
+name = "adder"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+async-trait = "0.1"
+clap = { version = "4", features = ["derive"] }
+free-agent = { path = "../../core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt", "signal"] }
