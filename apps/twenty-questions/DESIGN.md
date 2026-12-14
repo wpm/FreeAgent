@@ -242,4 +242,9 @@ Since the prompts are the product, the log should score them. A small `twenty-qu
 3. **Reconsider stale drafts by default?** Recommendation: yes (`on_stale: reconsider`), with `send` available. It is how an agent thinks, not a rule of the game, but it makes turn-taking easier, so you may consider it cheating on the app's goal. Your call.
 4. **A time limit?** With purely emergent pacing, a game can stall: every player waits for someone else. Headless, that runs forever. Recommendation: the host has an optional `time_limit` (a `think_after` timer) and ends the game when it passes. It is a game rule, not a pacing rule. Players could also get a `wait_for` tool so silence is not permanent.
 5. **Group name:** `everyone` or `broadcast`?
-6. **Cost.** Every player calls its model on every message, so a 4-player game of ~150 messages is roughly 300 to 600 calls even with coalescing. Fine for Haiku-class players; worth knowing before trying Opus at every seat.
+6. **What shape is the host's scoring tool?** Either way players stay untyped and the score is structured state code reads. Two options:
+   - **One `rule` tool, a ruling per message id** (proposed above). Every message gets a verdict, including "chatter" and "not to me", so code can tell when the host skipped one. That is the June failure, caught. Cost: a bigger schema, which small models fill in less reliably.
+   - **Separate tools**, e.g. `answer_question(message, answer)` and `judge_guess(message, correct)`, with silence for everything else. Each call is simpler, and a small model is more likely to get it right. But a dropped question looks the same as chatter, so the June bug becomes invisible again.
+
+   Recommendation: one `rule` tool, because seeing what the host *didn't* count is the point. If small hosts can't fill it in, fall back to separate tools and accept less visibility.
+7. **Cost.** Every player calls its model on every message, so a 4-player game of ~150 messages is roughly 300 to 600 calls even with coalescing. Fine for Haiku-class players; worth knowing before trying Opus at every seat.
