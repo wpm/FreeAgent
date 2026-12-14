@@ -1,6 +1,6 @@
-//! Choosing an LLM for an agent.
+//! Choosing an LLM for an actor.
 //!
-//! An agent's configuration holds a [`ModelSpec`]: an [`Endpoint`] (an
+//! An actor's configuration holds a [`ModelSpec`]: an [`Endpoint`] (an
 //! OpenAI-compatible `base_url` and the *name* of its API key, never the
 //! key) and a model id. A picker in a UI is one way to produce a
 //! `ModelSpec`, a line of YAML another.
@@ -24,7 +24,7 @@
 //!   CLI and the desktop app.
 //!
 //! Generation settings, such as temperature and `max_tokens`, are not
-//! here: they are how an agent asks, so they belong in its configuration.
+//! here: they are how an actor asks, so they belong in its configuration.
 
 mod catalog;
 mod endpoint;

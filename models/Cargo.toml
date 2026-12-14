@@ -2,7 +2,7 @@
 name = "free-agent-models"
 version = "0.0.0"
 edition = "2024"
-description = "Choosing an LLM for an agent: endpoints, their model catalogs, and remembered selections"
+description = "Choosing an LLM for an actor: endpoints, their model catalogs, and remembered selections"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/wpm/FreeAgent"
 publish = false

@@ -69,5 +69,5 @@ button.icon { border: none; font-size: 1.2rem; padding: 0.2rem 0.4rem; }
 table { border-collapse: collapse; width: 100%; }
 th, td { text-align: left; padding: 0.3rem 0.5rem; border-bottom: 1px solid color-mix(in srgb, currentColor 10%, transparent); }
 
-/* A notice is the app's, not an agent's: no name over it. */
+/* A notice is the app's, not an actor's: no name over it. */
 .rc-message[data-name="notice"] > .rc-sender { display: none; }

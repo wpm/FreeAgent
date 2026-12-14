@@ -8,7 +8,7 @@ use free_agent::{Config, Environment};
 #[derive(Parser)]
 #[command(
     version,
-    about = "Run self-directed agents that talk by sending messages"
+    about = "Run self-directed actors that talk by sending messages"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -17,7 +17,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Run the agents a YAML configuration describes, until one stops the run.
+    /// Run the actors a YAML configuration describes, until one stops the run.
     Run {
         /// The configuration file.
         config: PathBuf,
@@ -27,7 +27,7 @@ enum Command {
     },
 }
 
-// Agents run concurrently on one thread; see `Environment::start`.
+// Actors run concurrently on one thread; see `Environment::start`.
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> anyhow::Result<()> {
     match Cli::parse().command {
@@ -39,7 +39,7 @@ async fn main() -> anyhow::Result<()> {
             };
             let env = Environment::from_config(&config, out)?;
             env.start(async {
-                // If Ctrl-C cannot be watched, only an agent can stop the run.
+                // If Ctrl-C cannot be watched, only an actor can stop the run.
                 if tokio::signal::ctrl_c().await.is_err() {
                     std::future::pending::<()>().await;
                 }

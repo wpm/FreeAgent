@@ -1,4 +1,4 @@
-//! What an agent's configuration names: an endpoint and a model on it.
+//! What an actor's configuration names: an endpoint and a model on it.
 
 use serde::{Deserialize, Serialize};
 
@@ -87,7 +87,7 @@ impl ModelInfo {
     }
 }
 
-/// The model an agent uses: what its configuration holds.
+/// The model an actor uses: what its configuration holds.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ModelSpec {
     /// Where the model is.

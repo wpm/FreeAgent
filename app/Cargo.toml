@@ -2,13 +2,13 @@
 name = "free-agent-app"
 version = "0.0.0"
 edition = "2024"
-description = "The Leptos front end of the Free Agent desktop app: a chatroom showing the agents' messages"
+description = "The Leptos front end of the Free Agent desktop app: a chatroom showing the actors' messages"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/wpm/FreeAgent"
 publish = false
 
 [dependencies]
-# The agents run in the desktop app, natively; the front end needs only
+# The actors run in the desktop app, natively; the front end needs only
 # the data they report.
 free-agent-types = { path = "../types" }
 leptos = { version = "0.8", features = ["csr"] }

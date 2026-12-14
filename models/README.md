@@ -1,8 +1,8 @@
 # free-agent-models
 
-Choosing an LLM for an agent, with no UI: the part a model picker (a panel with a **Base URL** dropdown, a **Model** dropdown and a details box) stands on.
+Choosing an LLM for an actor, with no UI: the part a model picker (a panel with a **Base URL** dropdown, a **Model** dropdown and a details box) stands on.
 
-An agent's configuration holds a `ModelSpec`:
+An actor's configuration holds a `ModelSpec`:
 
 ```yaml
 endpoint:
@@ -27,7 +27,7 @@ flowchart LR
   R -- endpoints --> C["Catalog (shared, Send + Sync)"]
   C -- "GET {base_url}/models (background)" --> E[("endpoint")]
   C -- "listing now, watch for fresh" --> P["picker"]
-  P -- ModelSpec --> A["agent config"]
+  P -- ModelSpec --> A["actor config"]
   P -- remember --> Re["Recent"]
   O & Re --> S[("models.yaml")]
   C --> K[("catalog.json")]
@@ -37,7 +37,7 @@ flowchart LR
 - **The catalog** never blocks: `listing` answers from cache, `refresh` is a `Send` future to run on any task or thread, and two refreshes of one endpoint make one fetch. It is saved to disk, so a run starts with the last lists and refreshes the stale ones (`refresh_stale`) in the background. Each list carries its endpoint and fetch time once.
 - **A model the list lacks**: `Listing::vet(model)` gives `Listed`, `NotListed { fetched_at }` (warn, don't fail: the list may be stale) or `Unknown`.
 - **Where state lives**: `paths::settings()` (`<config dir>/free-agent/models.yaml`) and `paths::catalog()` (`<cache dir>/free-agent/catalog.json`), the same for the CLI and the desktop app.
-- **Not here**: generation settings such as temperature and `max_tokens` belong in the agent's configuration, not in `ModelSpec`.
+- **Not here**: generation settings such as temperature and `max_tokens` belong in the actor's configuration, not in `ModelSpec`.
 - **Health**: each fetch is a check (`Healthy`, `AuthFailed`, `Unreachable`, `Broken`, with its time). A failed fetch keeps the last good list. `Http::ping` asks a model for one token, on demand only.
 
 ## Try it

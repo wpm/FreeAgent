@@ -340,7 +340,7 @@ impl<K: Keys + Clone + 'static> Fetch for Http<K> {
 ///
 /// A catalog is cheap to clone, and every clone is the same catalog: it
 /// is infrastructure that the UI and the background fetches share, not
-/// agent state, so it is `Send` and `Sync`.
+/// actor state, so it is `Send` and `Sync`.
 #[derive(Clone)]
 pub struct Catalog(Arc<Inner>);
 

@@ -1,8 +1,8 @@
 //! The front end of the Free Agent desktop app: a chatroom that shows every
-//! message the agents send.
+//! message the actors send.
 //!
 //! Load a configuration (the same YAML file the command line program reads),
-//! then run an episode. The agents run natively, in the desktop app; this
+//! then run an episode. The actors run natively, in the desktop app; this
 //! page asks it for things by command and hears what happens by event (see
 //! [`tauri`]).
 
@@ -36,10 +36,10 @@ struct Finished {
     log: String,
 }
 
-/// The name of the transcript entries that are the app's, not an agent's.
+/// The name of the transcript entries that are the app's, not an actor's.
 const NOTICE: &str = "notice";
 
-/// The agents' colors, as (bubble, text), in the order they are handed
+/// The actors' colors, as (bubble, text), in the order they are handed
 /// out: the primary colors first, then the secondary ones, then a few
 /// more. Fixed, so the same configuration looks the same every run. Each
 /// is dark or bright enough to read on both the light and dark themes.
@@ -56,17 +56,17 @@ const PALETTE: [(&str, &str); 10] = [
     ("#546e7a", "#ffffff"), // slate
 ];
 
-/// Where each agent's bubbles sit and their colors. The agents come in
+/// Where each actor's bubbles sit and their colors. The actors come in
 /// the configuration's order (alphabetical by name): the nth gets the nth
 /// color, wrapping around, and the sides alternate, left first, so they
 /// split evenly between left and right.
-fn names<'a>(agents: impl Iterator<Item = &'a String>) -> Names {
+fn names<'a>(actors: impl Iterator<Item = &'a String>) -> Names {
     let notice = Look::at(Position::Center)
         .background("transparent")
         .foreground("var(--rc-muted)");
-    agents
+    actors
         .enumerate()
-        .fold(Names::none().name(NOTICE, notice), |names, (i, agent)| {
+        .fold(Names::none().name(NOTICE, notice), |names, (i, actor)| {
             let (background, foreground) = PALETTE[i % PALETTE.len()];
             let side = if i % 2 == 0 {
                 Position::Left
@@ -74,7 +74,7 @@ fn names<'a>(agents: impl Iterator<Item = &'a String>) -> Names {
                 Position::Right
             };
             names.name(
-                agent.as_str(),
+                actor.as_str(),
                 Look::at(side).background(background).foreground(foreground),
             )
         })
@@ -89,9 +89,9 @@ fn App() -> impl IntoView {
     let settings = RwSignal::new(Settings::default());
     let show_properties = RwSignal::new(false);
 
-    // Each agent's side and color follow from the loaded configuration.
+    // Each actor's side and color follow from the loaded configuration.
     let names = Signal::derive(move || {
-        loaded.with(|loaded| names(loaded.iter().flat_map(|l| l.config.agents.keys())))
+        loaded.with(|loaded| names(loaded.iter().flat_map(|l| l.config.actors.keys())))
     });
 
     // The desktop app's Settings… menu item (Cmd+, or Ctrl+,) opens the
@@ -126,11 +126,11 @@ fn App() -> impl IntoView {
                     ))
                 }),
                 Event::Stop { by } => notice(match by {
-                    Some(agent) => format!("*{agent} stopped the episode.*"),
+                    Some(actor) => format!("*{actor} stopped the episode.*"),
                     None => "*The episode was stopped.*".to_string(),
                 }),
-                Event::Error { agent, id, error } => {
-                    notice(format!("**{agent} failed handling {id}:** {error}"))
+                Event::Error { actor, id, error } => {
+                    notice(format!("**{actor} failed handling {id}:** {error}"))
                 }
                 Event::Start | Event::Deliver { .. } | Event::Log { .. } | Event::Timer { .. } => {}
             })
@@ -147,7 +147,7 @@ fn App() -> impl IntoView {
         });
     } else {
         load_error.set(Some(
-            "Free Agent runs its agents in the desktop app: start it with `cargo tauri dev` in desktop/."
+            "Free Agent runs its actors in the desktop app: start it with `cargo tauri dev` in desktop/."
                 .into(),
         ));
     }
@@ -232,7 +232,7 @@ fn App() -> impl IntoView {
                 <Transcript
                     messages=transcript
                     show_names=true
-                    empty="Load a configuration and run an episode to see the agents talk."
+                    empty="Load a configuration and run an episode to see the actors talk."
                 />
             </main>
         </div>
