@@ -34,9 +34,9 @@ impl KeyName {
 }
 
 impl TryFrom<String> for KeyName {
-    type Error = String;
+    type Error = anyhow::Error;
 
-    fn try_from(name: String) -> Result<Self, String> {
+    fn try_from(name: String) -> anyhow::Result<Self> {
         let mut chars = name.chars();
         let valid = chars
             .next()
@@ -46,19 +46,18 @@ impl TryFrom<String> for KeyName {
             Ok(Self(name))
         } else {
             // Not the text itself: it may be a key.
-            Err(
+            Err(anyhow::anyhow!(
                 "a key name is letters, digits and _, such as ANTHROPIC_API_KEY \
                  (is that the key itself?)"
-                    .to_string(),
-            )
+            ))
         }
     }
 }
 
 impl std::str::FromStr for KeyName {
-    type Err = String;
+    type Err = anyhow::Error;
 
-    fn from_str(name: &str) -> Result<Self, String> {
+    fn from_str(name: &str) -> anyhow::Result<Self> {
         Self::try_from(name.to_string())
     }
 }
@@ -74,32 +73,6 @@ impl fmt::Display for KeyName {
         f.write_str(&self.0)
     }
 }
-
-/// What can go wrong with a credential store. Neither variant carries a
-/// key: the details describe the store, not the secret.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SecretError {
-    /// The platform has no credential store, such as a Linux box with no
-    /// Secret Service provider.
-    StoreUnavailable(String),
-    /// Any other failure of the store: it is locked, or access is denied.
-    Backend(String),
-}
-
-impl fmt::Display for SecretError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::StoreUnavailable(detail) => write!(
-                f,
-                "the OS credential store is unavailable: {detail}. Set the key's environment \
-                 variable, such as ANTHROPIC_API_KEY, instead"
-            ),
-            Self::Backend(detail) => write!(f, "credential store error: {detail}"),
-        }
-    }
-}
-
-impl std::error::Error for SecretError {}
 
 /// Where a key is. Never the key.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -121,14 +94,14 @@ pub trait Store: Send + Sync {
     /// # Errors
     ///
     /// When the store is unavailable or fails.
-    fn read(&self, name: &KeyName) -> Result<Option<SecretString>, SecretError>;
+    fn read(&self, name: &KeyName) -> anyhow::Result<Option<SecretString>>;
 
     /// Store `key` under `name`, replacing any key stored there.
     ///
     /// # Errors
     ///
     /// When the store is unavailable or fails.
-    fn write(&self, name: &KeyName, key: &SecretString) -> Result<(), SecretError>;
+    fn write(&self, name: &KeyName, key: &SecretString) -> anyhow::Result<()>;
 
     /// Remove the key stored under `name`. A key not stored is removed
     /// already.
@@ -136,7 +109,7 @@ pub trait Store: Send + Sync {
     /// # Errors
     ///
     /// When the store is unavailable or fails.
-    fn delete(&self, name: &KeyName) -> Result<(), SecretError>;
+    fn delete(&self, name: &KeyName) -> anyhow::Result<()>;
 }
 
 /// Where keys come from when a request needs one.
@@ -147,7 +120,7 @@ pub trait Keys: Send + Sync {
     ///
     /// When there is no knowing: the store failed and the environment
     /// could not be read.
-    fn key(&self, name: &KeyName) -> Result<Option<SecretString>, SecretError>;
+    fn key(&self, name: &KeyName) -> anyhow::Result<Option<SecretString>>;
 }
 
 /// The process environment: a key is the variable of its name.
@@ -155,7 +128,7 @@ pub trait Keys: Send + Sync {
 pub struct Environment;
 
 impl Keys for Environment {
-    fn key(&self, name: &KeyName) -> Result<Option<SecretString>, SecretError> {
+    fn key(&self, name: &KeyName) -> anyhow::Result<Option<SecretString>> {
         Ok(std::env::var(name.as_str())
             .ok()
             .map(SecretString::from)
@@ -177,7 +150,7 @@ impl<S: Store> Keychain<S> {
             Ok(Some(key)) if present(&key) => KeyStatus::InKeychain,
             _ if matches!(Environment.key(name), Ok(Some(_))) => KeyStatus::InEnvironment,
             Ok(_) => KeyStatus::Missing,
-            Err(error) => KeyStatus::Unavailable(error.to_string()),
+            Err(error) => KeyStatus::Unavailable(format!("{error:#}")),
         }
     }
 
@@ -186,7 +159,7 @@ impl<S: Store> Keychain<S> {
     /// # Errors
     ///
     /// When the store is unavailable or fails.
-    pub fn store(&self, name: &KeyName, key: &SecretString) -> Result<(), SecretError> {
+    pub fn store(&self, name: &KeyName, key: &SecretString) -> anyhow::Result<()> {
         self.0.write(name, key)
     }
 
@@ -195,7 +168,7 @@ impl<S: Store> Keychain<S> {
     /// # Errors
     ///
     /// When the store is unavailable or fails.
-    pub fn remove(&self, name: &KeyName) -> Result<(), SecretError> {
+    pub fn remove(&self, name: &KeyName) -> anyhow::Result<()> {
         self.0.delete(name)
     }
 }
@@ -203,7 +176,7 @@ impl<S: Store> Keychain<S> {
 impl<S: Store> Keys for Keychain<S> {
     /// The stored key, unless it is empty or missing or the store failed,
     /// and otherwise the environment's.
-    fn key(&self, name: &KeyName) -> Result<Option<SecretString>, SecretError> {
+    fn key(&self, name: &KeyName) -> anyhow::Result<Option<SecretString>> {
         match self.0.read(name) {
             Ok(Some(key)) if present(&key) => Ok(Some(key)),
             _ => Environment.key(name),
@@ -224,7 +197,7 @@ pub mod os {
     use keyring::Entry;
     use secrecy::{ExposeSecret, SecretString};
 
-    use super::{KeyName, Keychain, SecretError, Store};
+    use super::{KeyName, Keychain, Store};
 
     /// The service every key's entry is stored under: the app's
     /// identifier, as in `desktop/tauri.conf.json`.
@@ -239,18 +212,25 @@ pub mod os {
         Keychain(Os)
     }
 
-    /// `error` as a [`SecretError`]. `keyring`'s messages describe the
-    /// store, not the secret.
-    fn failed(error: keyring::Error) -> SecretError {
-        match error {
-            keyring::Error::PlatformFailure(_) | keyring::Error::NoStorageAccess(_) => {
-                SecretError::StoreUnavailable(error.to_string())
-            }
-            other => SecretError::Backend(other.to_string()),
+    /// What `keyring` says went wrong, which describes the store and
+    /// never the secret, with what to do if there is no store at all.
+    fn failed(error: keyring::Error) -> anyhow::Error {
+        let hint = matches!(
+            error,
+            keyring::Error::PlatformFailure(_) | keyring::Error::NoStorageAccess(_)
+        )
+        .then_some(
+            "the OS credential store is unavailable: set the key's environment variable, \
+             such as ANTHROPIC_API_KEY, instead",
+        );
+        let error = anyhow::Error::new(error);
+        match hint {
+            Some(hint) => error.context(hint),
+            None => error.context("credential store error"),
         }
     }
 
-    fn entry(name: &KeyName) -> Result<Entry, SecretError> {
+    fn entry(name: &KeyName) -> anyhow::Result<Entry> {
         Entry::new(SERVICE, name.as_str()).map_err(failed)
     }
 
@@ -263,7 +243,7 @@ pub mod os {
     }
 
     impl Store for Os {
-        fn read(&self, name: &KeyName) -> Result<Option<SecretString>, SecretError> {
+        fn read(&self, name: &KeyName) -> anyhow::Result<Option<SecretString>> {
             apart(|| match entry(name)?.get_password() {
                 Ok(key) => Ok(Some(SecretString::from(key))),
                 Err(keyring::Error::NoEntry) => Ok(None),
@@ -271,7 +251,7 @@ pub mod os {
             })
         }
 
-        fn write(&self, name: &KeyName, key: &SecretString) -> Result<(), SecretError> {
+        fn write(&self, name: &KeyName, key: &SecretString) -> anyhow::Result<()> {
             apart(|| {
                 entry(name)?
                     .set_password(key.expose_secret())
@@ -279,7 +259,7 @@ pub mod os {
             })
         }
 
-        fn delete(&self, name: &KeyName) -> Result<(), SecretError> {
+        fn delete(&self, name: &KeyName) -> anyhow::Result<()> {
             apart(|| match entry(name)?.delete_credential() {
                 Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
                 Err(error) => Err(failed(error)),
@@ -312,21 +292,24 @@ pub(crate) mod tests {
     #[derive(Default)]
     pub(crate) struct Fake {
         keys: Mutex<HashMap<KeyName, String>>,
-        error: Mutex<Option<SecretError>>,
+        error: Mutex<Option<String>>,
     }
 
     impl Fake {
-        fn fail(&self, error: SecretError) {
-            *self.error.lock().unwrap() = Some(error);
+        fn fail(&self, error: &str) {
+            *self.error.lock().unwrap() = Some(error.to_string());
         }
 
-        fn failed(&self) -> Result<(), SecretError> {
-            self.error.lock().unwrap().clone().map_or(Ok(()), Err)
+        fn failed(&self) -> anyhow::Result<()> {
+            match self.error.lock().unwrap().clone() {
+                Some(error) => Err(anyhow::anyhow!(error)),
+                None => Ok(()),
+            }
         }
     }
 
     impl Store for Fake {
-        fn read(&self, name: &KeyName) -> Result<Option<SecretString>, SecretError> {
+        fn read(&self, name: &KeyName) -> anyhow::Result<Option<SecretString>> {
             self.failed()?;
             Ok(self
                 .keys
@@ -336,14 +319,14 @@ pub(crate) mod tests {
                 .map(|key| SecretString::from(key.as_str())))
         }
 
-        fn write(&self, name: &KeyName, key: &SecretString) -> Result<(), SecretError> {
+        fn write(&self, name: &KeyName, key: &SecretString) -> anyhow::Result<()> {
             self.failed()?;
             let key = key.expose_secret().to_string();
             self.keys.lock().unwrap().insert(name.clone(), key);
             Ok(())
         }
 
-        fn delete(&self, name: &KeyName) -> Result<(), SecretError> {
+        fn delete(&self, name: &KeyName) -> anyhow::Result<()> {
             self.failed()?;
             self.keys.lock().unwrap().remove(name);
             Ok(())
@@ -358,9 +341,7 @@ pub(crate) mod tests {
         SecretString::from(key)
     }
 
-    fn unavailable() -> SecretError {
-        SecretError::StoreUnavailable("no Secret Service".to_string())
-    }
+    const UNAVAILABLE: &str = "the OS credential store is unavailable: no Secret Service";
 
     /// A variable no test sets.
     const UNSET: &str = "FREE_AGENT_TEST_UNSET_KEY";
@@ -370,7 +351,7 @@ pub(crate) mod tests {
         assert_eq!(name("ANTHROPIC_API_KEY").as_str(), "ANTHROPIC_API_KEY");
         assert_eq!(name("_x1").as_str(), "_x1");
         for bad in ["", "1KEY", "sk-ant-api03-secret", "A B"] {
-            let error = bad.parse::<KeyName>().unwrap_err();
+            let error = bad.parse::<KeyName>().unwrap_err().to_string();
             assert!(bad.is_empty() || !error.contains(bad), "{error}");
         }
         let refused = serde_yaml_ng::from_str::<KeyName>("sk-ant-api03-secret");
@@ -418,10 +399,10 @@ pub(crate) mod tests {
     #[test]
     fn a_store_that_fails_is_unavailable_unless_the_environment_holds_the_key() {
         let keychain = Keychain(Fake::default());
-        keychain.0.fail(unavailable());
+        keychain.0.fail(UNAVAILABLE);
         let status = keychain.status(&name(UNSET));
         assert!(
-            matches!(&status, KeyStatus::Unavailable(shown) if shown.contains("ANTHROPIC_API_KEY")),
+            matches!(&status, KeyStatus::Unavailable(shown) if shown == UNAVAILABLE),
             "{status:?}"
         );
         assert_eq!(
@@ -430,7 +411,7 @@ pub(crate) mod tests {
         );
         // A failed store falls through to the environment.
         assert!(keychain.key(&name("CARGO_PKG_NAME")).unwrap().is_some());
-        assert_eq!(keychain.store(&name("A"), &secret("b")), Err(unavailable()));
+        assert!(keychain.store(&name("A"), &secret("b")).is_err());
     }
 
     #[test]

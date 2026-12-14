@@ -44,16 +44,22 @@ impl Settings {
     }
 }
 
-/// Write `bytes` to a file beside `path`, then move it into place, so a
-/// crash never leaves half a file.
+/// Write `bytes` to `path` all at once, through `tempfile`: a crash
+/// never leaves half a file.
 pub(crate) fn write_atomically(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
-    if let Some(folder) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(folder).with_context(|| format!("making {}", folder.display()))?;
-    }
-    let mut temporary = path.as_os_str().to_owned();
-    temporary.push(".new");
-    std::fs::write(&temporary, bytes).with_context(|| format!("writing {}", path.display()))?;
-    std::fs::rename(&temporary, path).with_context(|| format!("writing {}", path.display()))
+    use std::io::Write as _;
+    let folder = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    std::fs::create_dir_all(folder).with_context(|| format!("making {}", folder.display()))?;
+    let mut file = tempfile::NamedTempFile::new_in(folder)
+        .and_then(|mut file| file.write_all(bytes).map(|()| file))
+        .with_context(|| format!("writing {}", path.display()))?;
+    file.flush()?;
+    file.persist(path)
+        .with_context(|| format!("writing {}", path.display()))?;
+    Ok(())
 }
 
 /// The models chosen before, most recent first, each once.

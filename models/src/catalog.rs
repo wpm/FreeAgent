@@ -252,7 +252,7 @@ fn key(keys: &impl Keys, endpoint: &Endpoint) -> Result<Option<SecretString>, Fe
         return Ok(None);
     };
     keys.key(name)
-        .map_err(|error| FetchError::Keychain(error.to_string()))?
+        .map_err(|error| FetchError::Keychain(format!("{error:#}")))?
         .ok_or_else(|| FetchError::MissingKey(name.clone()))
         .map(Some)
 }
