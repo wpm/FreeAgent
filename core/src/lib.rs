@@ -14,8 +14,10 @@
 //! the kind its configuration names and its settings, merged with the
 //! settings all actors share.
 //!
-//! Choosing an LLM for an actor is the `model-discovery` crate; the
-//! [`models`] module holds Free Agent's settings for it.
+//! The [`llm`] module provides the `llm` kind: an actor that is a prompt,
+//! acting through tools its model calls. Choosing an LLM for an actor is
+//! the `model-discovery` crate; the [`models`] module holds Free Agent's
+//! settings for it.
 //!
 //! # Example
 //!
@@ -66,6 +68,7 @@
 
 mod actor;
 mod environment;
+pub mod llm;
 mod log;
 pub mod models;
 

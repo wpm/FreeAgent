@@ -1478,6 +1478,8 @@ dependencies = [
  "futures",
  "humantime",
  "model-discovery",
+ "reqwest 0.12.28",
+ "secrecy",
  "serde",
  "serde_json",
  "serde_yaml_ng",
