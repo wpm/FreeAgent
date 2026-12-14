@@ -1,6 +1,7 @@
 # The endpoints model-discovery knows out of the box, by name. Each is an
 # OpenAI-compatible base URL and the name of the variable that holds its
-# API key: the keychain entry, or the environment variable, of that name.
+# API key: the keychain entry, or the environment variable, of that name,
+# plus any headers its requests need.
 #
 # A release may add, change or drop entries here. The user's own
 # additions, changes and removals are stored apart from this list (see
@@ -9,6 +10,9 @@
 anthropic:
   base_url: https://api.anthropic.com/v1
   key_name: ANTHROPIC_API_KEY
+  # Anthropic's model list is its own API, which needs a version.
+  headers:
+    anthropic-version: "2023-06-01"
 
 openai:
   base_url: https://api.openai.com/v1

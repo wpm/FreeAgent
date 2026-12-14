@@ -15,8 +15,11 @@ anyhow = "1"
 free-agent = { path = "../core" }
 # Every app, for its kinds of actor.
 free-agent-adder = { path = "../apps/adder" }
+free-agent-twenty-questions = { path = "../apps/twenty-questions" }
 humantime = "2"
+model-discovery = { path = "../model-discovery" }
 serde = { version = "1", features = ["derive"] }
+serde_yaml_ng = "0.10"
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 tokio = { version = "1", features = ["rt", "sync"] }

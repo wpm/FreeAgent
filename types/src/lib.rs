@@ -9,6 +9,6 @@ mod config;
 mod event;
 mod message;
 
-pub use config::{ActorConfig, Config};
+pub use config::{ActorConfig, ActorSettings, Config};
 pub use event::Event;
 pub use message::Message;

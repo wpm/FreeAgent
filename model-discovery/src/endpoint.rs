@@ -1,5 +1,7 @@
 //! What a configuration names: an endpoint and a model on it.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::secret::KeyName;
@@ -17,6 +19,10 @@ pub struct Endpoint {
     /// A local server, such as Ollama, needs none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key_name: Option<KeyName>,
+    /// Headers sent with every request, beyond the key, such as the
+    /// `anthropic-version` that Anthropic's model list requires.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub headers: BTreeMap<String, String>,
 }
 
 impl Endpoint {
@@ -25,7 +31,23 @@ impl Endpoint {
         Self {
             base_url: base_url.into(),
             key_name,
+            headers: BTreeMap::new(),
         }
+    }
+
+    /// The same endpoint, also sending header `name` with `value`.
+    #[must_use]
+    pub fn with_header(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
+        self.headers.insert(name.into(), value.into());
+        self
+    }
+
+    /// Adds this endpoint's headers to `request`.
+    pub fn apply_headers(&self, mut request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        for (name, value) in &self.headers {
+            request = request.header(name, value);
+        }
+        request
     }
 
     /// The URL of `path` under the base URL: `models` gives
@@ -40,6 +62,7 @@ impl Endpoint {
         Self {
             base_url: self.base_url.trim_end_matches('/').to_string(),
             key_name: self.key_name.clone(),
+            headers: self.headers.clone(),
         }
     }
 }
@@ -130,6 +153,19 @@ mod tests {
         // Sorted by field name.
         assert_eq!(model.details(), "display_name: Claude X\ntype: model\n");
         assert_eq!(ModelInfo::new("gpt-x").details(), "");
+    }
+
+    #[test]
+    fn an_endpoint_may_carry_headers() {
+        let yaml = "base_url: https://api.anthropic.com/v1\nkey_name: ANTHROPIC_API_KEY\nheaders:\n  anthropic-version: 2023-06-01\n";
+        let endpoint: Endpoint = serde_yaml_ng::from_str(yaml).unwrap();
+        assert_eq!(endpoint.headers["anthropic-version"], "2023-06-01");
+        assert_eq!(serde_yaml_ng::to_string(&endpoint).unwrap(), yaml);
+        let request = endpoint
+            .apply_headers(reqwest::Client::new().get(endpoint.url("models")))
+            .build()
+            .unwrap();
+        assert_eq!(request.headers()["anthropic-version"], "2023-06-01");
     }
 
     #[test]

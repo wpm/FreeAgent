@@ -1,0 +1,5 @@
+# A person's verdicts on some messages of won.jsonl.
+alice/1: { addressed_to_host: false, kind: chatter }   # agrees
+carol/1: { answer: "yes" }                              # agrees
+alice/2: { kind: guess }                                # disagrees: the host said question
+bob/9: { kind: chatter }                                # never classified

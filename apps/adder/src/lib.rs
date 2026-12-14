@@ -6,22 +6,23 @@
 
 use anyhow::{Context as _, bail};
 use async_trait::async_trait;
-use free_agent::{Actor, Context, Message};
+use free_agent::{Actor, ActorSpec, Context, Message, to};
 use serde::Deserialize;
 
 /// The kinds of actor an Adder configuration can name.
 pub const KINDS: &[&str] = &["asker", "adder"];
 
-/// Builds an actor of one of [`KINDS`].
+/// Builds an actor of one of [`KINDS`]. Adder's kinds have no settings,
+/// and ignore any they are given.
 ///
 /// # Errors
 ///
-/// When `kind` is not one of [`KINDS`].
-pub fn build(kind: &str) -> anyhow::Result<Box<dyn Actor>> {
-    Ok(match kind {
+/// When the kind is not one of [`KINDS`].
+pub fn build(spec: &ActorSpec) -> anyhow::Result<Box<dyn Actor>> {
+    Ok(match spec.kind {
         "asker" => Box::new(Asker),
         "adder" => Box::new(Adder),
-        _ => bail!("no kind of actor is called {kind:?}"),
+        kind => bail!("no kind of actor is called {kind:?}"),
     })
 }
 
@@ -40,7 +41,7 @@ impl Actor for Asker {
     async fn handle(&self, message: Message, ctx: &Context) -> anyhow::Result<()> {
         if message.is_thought() {
             let Ask { to, numbers } = serde_json::from_value(message.payload)?;
-            ctx.send(&to, numbers)
+            ctx.send(free_agent::to(&to), numbers)
         } else {
             ctx.log(serde_json::json!({ "answer": message.payload, "from": message.from }));
             ctx.stop();
@@ -57,7 +58,7 @@ impl Actor for Adder {
     async fn handle(&self, message: Message, ctx: &Context) -> anyhow::Result<()> {
         let numbers: Vec<i64> =
             serde_json::from_value(message.payload).context("expected a list of whole numbers")?;
-        ctx.send(&message.from, sum(&numbers)?)
+        ctx.send(to(&message.from), sum(&numbers)?)
     }
 }
 

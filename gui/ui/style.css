@@ -69,5 +69,15 @@ button.icon { border: none; font-size: 1.2rem; padding: 0.2rem 0.4rem; }
 table { border-collapse: collapse; width: 100%; }
 th, td { text-align: left; padding: 0.3rem 0.5rem; border-bottom: 1px solid color-mix(in srgb, currentColor 10%, transparent); }
 
-/* A notice is the app's, not an actor's: no name over it. */
-.rc-message[data-name="notice"] > .rc-sender { display: none; }
+/* A notice is the app's, and an announcement the game's, not an actor's:
+   no name over either. */
+.rc-message:is([data-name="notice"], [data-name="announce"]) > .rc-sender { display: none; }
+
+.modal:has(table) { width: min(56rem, 95vw); }
+.picker { display: inline-flex; flex-wrap: wrap; gap: 0.3rem; align-items: center; }
+.picker select { font: inherit; max-width: 16rem; }
+.picker small { color: var(--rc-muted, GrayText); }
+input.temperature { font: inherit; width: 5rem; }
+.actions { display: flex; align-items: center; gap: 0.5rem; }
+.actions .spacer { flex: 1; }
+.actions .error { margin: 0; }

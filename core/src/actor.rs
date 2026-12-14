@@ -1,7 +1,7 @@
 //! Actors and the [`Context`] their handlers act through.
 
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use anyhow::bail;
@@ -76,7 +76,9 @@ pub(crate) struct Timer {
 
 /// What every context in a run reaches. The run owns it; contexts borrow it.
 pub(crate) struct RunServices {
-    pub(crate) mailboxes: HashMap<String, Mailbox>,
+    /// Every actor's queue, by name, in name order so a broadcast reaches
+    /// them in an order that does not change from run to run.
+    pub(crate) mailboxes: BTreeMap<String, Mailbox>,
     pub(crate) logger: Logger,
     /// Where [`Context::think_after`] sends new timers, for the
     /// environment's loop to keep until they are due.
@@ -116,17 +118,47 @@ impl<'run> Context<'run> {
         &self.name
     }
 
-    /// Sends `payload` to the actor named `to`. Sending to yourself is a
-    /// thought: it goes on your own queue, like any message you receive.
-    /// After the run has stopped, sending does nothing.
+    /// Sends `payload` to the actors named in `to`, or with `None`, to every
+    /// actor but this one (a broadcast). Sending to the set holding only
+    /// your own name is a thought: it goes on your own queue, like any
+    /// message you receive. Every recipient gets the same message, with one
+    /// id. After the run has stopped, sending does nothing.
+    ///
+    /// [`to`] makes the set for one recipient.
     ///
     /// # Errors
     ///
-    /// When there is no actor named `to`, or `payload` cannot be
+    /// When `to` is an empty set, names an actor that does not exist, or
+    /// names this actor together with others; or when `payload` cannot be
     /// serialized.
-    pub fn send(&self, to: &str, payload: impl Serialize) -> anyhow::Result<()> {
-        let Some(mailbox) = self.run.mailboxes.get(to) else {
-            bail!("{} sent to unknown actor {to:?}", self.name);
+    pub fn send(
+        &self,
+        to: Option<BTreeSet<String>>,
+        payload: impl Serialize,
+    ) -> anyhow::Result<()> {
+        let recipients: BTreeSet<String> = match &to {
+            None => self
+                .run
+                .mailboxes
+                .keys()
+                .filter(|name| **name != self.name)
+                .cloned()
+                .collect(),
+            Some(names) => {
+                if names.is_empty() {
+                    bail!("{} sent to an empty set of actors", self.name);
+                }
+                if let Some(unknown) = names.iter().find(|n| !self.run.mailboxes.contains_key(*n)) {
+                    bail!("{} sent to unknown actor {unknown:?}", self.name);
+                }
+                if names.len() > 1 && names.contains(&self.name) {
+                    bail!(
+                        "{} sent to itself together with other actors; a thought goes to itself alone",
+                        self.name
+                    );
+                }
+                names.clone()
+            }
         };
         if self.run.is_stopped() {
             return Ok(());
@@ -136,14 +168,17 @@ impl<'run> Context<'run> {
         let message = Message {
             id: format!("{}/{n}", self.name),
             from: self.name.clone(),
-            to: to.to_owned(),
+            to,
             payload: serde_json::to_value(payload)?,
         };
         self.run.logger.event(Event::Send {
             message: message.clone(),
+            recipients: recipients.clone(),
         });
-        // Cannot fail: the queues live as long as the run.
-        let _ = mailbox.send(message);
+        for name in &recipients {
+            // Cannot fail: the queues live as long as the run.
+            let _ = self.run.mailboxes[name].send(message.clone());
+        }
         Ok(())
     }
 
@@ -153,7 +188,7 @@ impl<'run> Context<'run> {
     ///
     /// When `payload` cannot be serialized.
     pub fn think(&self, payload: impl Serialize) -> anyhow::Result<()> {
-        self.send(&self.name, payload)
+        self.send(to(&self.name), payload)
     }
 
     /// Puts `payload` on this actor's own queue as a thought once `delay`
@@ -202,4 +237,10 @@ impl<'run> Context<'run> {
     pub fn stop(&self) {
         self.run.stop(Some(&self.name));
     }
+}
+
+/// The recipients for a message to one actor, `name`, as
+/// [`Context::send`] takes them: `ctx.send(to("adder"), [2, 3])`.
+pub fn to(name: &str) -> Option<BTreeSet<String>> {
+    Some(BTreeSet::from([name.to_owned()]))
 }

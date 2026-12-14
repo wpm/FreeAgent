@@ -1,5 +1,7 @@
 //! What a run reports: its log lines and what a front end shows.
 
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -12,10 +14,14 @@ use crate::Message;
 pub enum Event {
     /// The program started the environment.
     Start,
-    /// An actor sent a message (to a peer, or to itself as a thought).
+    /// An actor sent a message: to peers, to everyone, or to itself as a
+    /// thought. A [`Deliver`](Self::Deliver) follows for each recipient.
     Send {
         /// The message sent.
         message: Message,
+        /// Who it goes to: the names in its `to`, or for a broadcast,
+        /// every actor but the sender.
+        recipients: BTreeSet<String>,
     },
     /// An actor set a timer: `payload` will become one of its thoughts
     /// after `delay_ms` milliseconds, unless the run stops first.
@@ -27,7 +33,7 @@ pub enum Event {
         /// The thought to come.
         payload: Value,
     },
-    /// The environment handed a message to its recipient's handler.
+    /// The environment handed a message to one recipient's handler.
     Deliver {
         /// The recipient.
         actor: String,

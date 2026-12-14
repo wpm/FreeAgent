@@ -2,9 +2,11 @@
 //! running any app's configuration natively.
 //!
 //! The window asks for things by command: [`open_config`],
-//! [`current_config`], [`run`] and [`stop`]. A running episode tells the
-//! window what happens by event: [`EVENT`] carries each [`Event`] as the log
-//! records it, and [`FINISHED`] says the episode has stopped.
+//! [`current_config`], [`set_config`], [`save_config`], [`run`] and
+//! [`stop`], and the model picker's commands in [`models`]. A running
+//! episode tells the window what happens by event: [`EVENT`] carries each
+//! [`Event`] as the log records it, and [`FINISHED`] says the episode has
+//! stopped.
 //!
 //! Start it with a configuration's path to have that one loaded at once:
 //! `free-agent-gui apps/adder/adder.yaml`.
@@ -13,6 +15,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod kinds;
+mod models;
 mod runner;
 
 use std::fs::File;
@@ -26,6 +29,8 @@ use tauri::menu::{Menu, MenuItem, MenuItemKind, PredefinedMenuItem};
 use tauri::{AppHandle, Emitter, Manager, State, Wry};
 use tauri_plugin_dialog::DialogExt;
 
+use models::Models;
+
 /// Each event of the running episode, as an [`Event`].
 const EVENT: &str = "episode-event";
 /// The episode has stopped, with a [`Finished`].
@@ -38,6 +43,9 @@ const OPEN_PROPERTIES: &str = "open-properties";
 struct Loaded {
     /// The file's name, for showing.
     file: String,
+    /// The file, which [`save_config`] writes.
+    #[serde(skip)]
+    path: PathBuf,
     config: Config,
 }
 
@@ -64,7 +72,11 @@ fn load(path: &Path, state: &AppState) -> Result<Loaded, String> {
         || path.display().to_string(),
         |name| name.to_string_lossy().into_owned(),
     );
-    let loaded = Loaded { file, config };
+    let loaded = Loaded {
+        file,
+        path: path.to_path_buf(),
+        config,
+    };
     *state.loaded.lock().unwrap() = Some(loaded.clone());
     Ok(loaded)
 }
@@ -95,10 +107,42 @@ fn current_config(state: State<'_, AppState>) -> Option<Loaded> {
     state.loaded.lock().unwrap().clone()
 }
 
-/// Starts an episode of the loaded configuration, logging to a new file in
-/// the app's log folder.
+/// Replaces the loaded configuration with `config`, as edited in the
+/// window, for the next run. The file is unchanged.
 #[tauri::command]
-fn run(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+fn set_config(state: State<'_, AppState>, config: Config) -> Result<(), String> {
+    match state.loaded.lock().unwrap().as_mut() {
+        Some(loaded) => {
+            loaded.config = config;
+            Ok(())
+        }
+        None => Err("Load a configuration first.".into()),
+    }
+}
+
+/// Replaces the loaded configuration with `config` and writes it to its
+/// file, as YAML. The file's comments are lost.
+#[tauri::command]
+fn save_config(state: State<'_, AppState>, config: Config) -> Result<(), String> {
+    let mut loaded = state.loaded.lock().unwrap();
+    let Some(loaded) = loaded.as_mut() else {
+        return Err("Load a configuration first.".into());
+    };
+    let yaml = serde_yaml_ng::to_string(&config).map_err(|e| e.to_string())?;
+    std::fs::write(&loaded.path, yaml)
+        .map_err(|e| format!("Could not write {}: {e}", loaded.path.display()))?;
+    loaded.config = config;
+    Ok(())
+}
+
+/// Starts an episode of the loaded configuration, logging to a new file in
+/// the app's log folder. Actors that name no model use the default model.
+#[tauri::command]
+fn run(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    models: State<'_, Models>,
+) -> Result<(), String> {
     let Some(Loaded { config, .. }) = state.loaded.lock().unwrap().clone() else {
         return Err("Load a configuration first.".into());
     };
@@ -117,6 +161,7 @@ fn run(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     let events = app.clone();
     let started = runner::start(
         config,
+        models.default_model(),
         file,
         move |event: &Event| {
             let _ = events.emit(EVENT, event);
@@ -183,6 +228,7 @@ fn main() {
             }
         })
         .manage(AppState::default())
+        .manage(Models::open())
         .setup(|app| {
             if let Some(path) = std::env::args_os().nth(1)
                 && let Err(e) = load(Path::new(&path), &app.state::<AppState>())
@@ -194,8 +240,14 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             open_config,
             current_config,
+            set_config,
+            save_config,
             run,
-            stop
+            stop,
+            models::endpoints,
+            models::models,
+            models::default_model,
+            models::set_default_model
         ])
         .run(tauri::generate_context!())
         .expect("error while running Free Agent");

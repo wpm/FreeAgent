@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use free_agent::{Actor, Config, Context, Environment, Message};
+use free_agent::{Actor, ActorSpec, Config, Context, Environment, Message};
 use serde_json::{Value, json};
 use tokio::sync::{Barrier, oneshot};
 
@@ -125,7 +125,7 @@ struct Faulty;
 #[async_trait(?Send)]
 impl Actor for Faulty {
     async fn handle(&self, _: Message, ctx: &Context) -> anyhow::Result<()> {
-        ctx.send("nobody", "hello")
+        ctx.send(free_agent::to("nobody"), "hello")
     }
 }
 
@@ -143,12 +143,43 @@ async fn a_failing_handler_stops_the_run_with_its_error() {
     );
 }
 
-/// Builds the one kind of actor these tests configure in YAML.
-fn build(kind: &str) -> anyhow::Result<Box<dyn Actor>> {
-    match kind {
+/// Builds the kinds of actor these tests configure in YAML: `impatient`,
+/// and `told`, which logs the settings it was built with.
+fn build(spec: &ActorSpec) -> anyhow::Result<Box<dyn Actor>> {
+    match spec.kind {
         "impatient" => Ok(Box::new(Impatient)),
-        _ => anyhow::bail!("no kind of actor is called {kind:?}"),
+        "told" => Ok(Box::new(Told(spec.settings.clone()))),
+        kind => anyhow::bail!("no kind of actor is called {kind:?}"),
     }
+}
+
+/// Logs the settings it was built with, then stops the run.
+struct Told(free_agent::ActorSettings);
+
+#[async_trait(?Send)]
+impl Actor for Told {
+    async fn handle(&self, _: Message, ctx: &Context) -> anyhow::Result<()> {
+        ctx.log(&self.0);
+        ctx.stop();
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn builders_get_settings_merged_with_the_defaults() {
+    let config = Config::from_yaml(
+        "defaults: { temperature: 0.8, model: m }\nactors: { a: { kind: told, thoughts: [go], temperature: 0.2 } }",
+    )
+    .unwrap();
+    let log = Buffer::default();
+    Environment::from_config(&config, build, log.clone())
+        .unwrap()
+        .start(pending())
+        .await
+        .unwrap();
+    let lines = log.lines();
+    let logged = lines.iter().find(|l| l["event"] == "log").unwrap();
+    assert_eq!(logged["data"], json!({ "temperature": 0.2, "model": "m" }));
 }
 
 #[tokio::test]
@@ -170,10 +201,16 @@ async fn a_configuration_builds_its_actors_with_their_thoughts() {
 }
 
 #[test]
-fn unknown_kinds_and_fields_are_refused() {
+fn unknown_kinds_are_refused_and_name_the_actor() {
     let bad_kind = Config::from_yaml("actors: { a: { kind: nope } }").unwrap();
-    assert!(Environment::from_config(&bad_kind, build, Buffer::default()).is_err());
-    assert!(Config::from_yaml("actors: { a: { kind: impatient, colour: red } }").is_err());
+    let Err(error) = Environment::from_config(&bad_kind, build, Buffer::default()) else {
+        panic!("built an unknown kind");
+    };
+    let error = format!("{error:#}");
+    assert!(
+        error.contains("\"a\"") && error.contains("\"nope\""),
+        "{error}"
+    );
 }
 
 /// A log destination that refuses every write.
@@ -261,7 +298,7 @@ async fn timers_become_thoughts_when_due() {
         .find(|l| l["event"] == "send" && l["message"]["payload"] == "late")
         .unwrap();
     assert_eq!(late["message"]["from"], "sleeper");
-    assert_eq!(late["message"]["to"], "sleeper");
+    assert_eq!(late["message"]["to"], json!(["sleeper"]));
 }
 
 /// Sets an hour's timer and stops at once.
@@ -290,4 +327,109 @@ async fn stop_drops_timers_not_yet_due() {
         events(&log.lines()),
         ["start", "send", "deliver", "timer", "stop"]
     );
+}
+
+/// Remembers every message it receives. On its first thought it sends that
+/// thought's payload `{to, say}` to `to` (a list of names, or `null` for a
+/// broadcast), then stops the run on a timer, once the others have had
+/// time to receive it.
+struct Speaker {
+    heard: Rc<RefCell<Vec<(String, Message)>>>,
+}
+
+#[async_trait(?Send)]
+impl Actor for Speaker {
+    async fn handle(&self, message: Message, ctx: &Context) -> anyhow::Result<()> {
+        if message.is_thought() {
+            if message.payload == "done" {
+                ctx.stop();
+                return Ok(());
+            }
+            let to = serde_json::from_value(message.payload["to"].clone())?;
+            ctx.send(to, message.payload["say"].clone())?;
+            ctx.think_after(Duration::from_secs(1), "done")?;
+        } else {
+            self.heard
+                .borrow_mut()
+                .push((ctx.name().to_owned(), message));
+        }
+        Ok(())
+    }
+}
+
+/// Runs a speaker, `a`, with listeners `b`, `c` and `d`; `a`'s one thought is
+/// `{to, say: "hi"}`. Returns who heard what, and the log.
+async fn speak(to: Value) -> (anyhow::Result<()>, Vec<(String, Message)>, Vec<Value>) {
+    let log = Buffer::default();
+    let heard = Rc::new(RefCell::new(Vec::new()));
+    let mut env = Environment::new(log.clone());
+    for name in ["a", "b", "c", "d"] {
+        let thoughts = if name == "a" {
+            vec![json!({ "to": to, "say": "hi" })]
+        } else {
+            vec![]
+        };
+        let speaker = Speaker {
+            heard: heard.clone(),
+        };
+        env.add(name, Box::new(speaker), thoughts).unwrap();
+    }
+    let result = env.start(pending()).await;
+    let heard = heard.borrow().clone();
+    (result, heard, log.lines())
+}
+
+fn hearers(heard: &[(String, Message)]) -> Vec<&str> {
+    let mut names: Vec<&str> = heard.iter().map(|(n, _)| n.as_str()).collect();
+    names.sort_unstable();
+    names
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_broadcast_reaches_everyone_but_the_sender() {
+    let (result, heard, lines) = speak(json!(null)).await;
+    result.unwrap();
+    assert_eq!(hearers(&heard), ["b", "c", "d"]);
+    // One message, one id, for every recipient.
+    assert!(heard.iter().all(|(_, m)| m.id == "a/2" && m.to.is_none()));
+
+    let send = lines
+        .iter()
+        .find(|l| l["event"] == "send" && l["message"]["payload"] == "hi")
+        .unwrap();
+    assert_eq!(send["message"]["to"], json!(null));
+    assert_eq!(send["recipients"], json!(["b", "c", "d"]));
+    let delivered: Vec<&Value> = lines
+        .iter()
+        .filter(|l| l["event"] == "deliver" && l["id"] == "a/2")
+        .map(|l| &l["actor"])
+        .collect();
+    assert_eq!(delivered, [&json!("b"), &json!("c"), &json!("d")]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_set_reaches_exactly_its_members() {
+    let (result, heard, lines) = speak(json!(["d", "b"])).await;
+    result.unwrap();
+    assert_eq!(hearers(&heard), ["b", "d"]);
+    let send = lines
+        .iter()
+        .find(|l| l["event"] == "send" && l["message"]["payload"] == "hi")
+        .unwrap();
+    assert_eq!(send["message"]["to"], json!(["b", "d"]));
+    assert_eq!(send["recipients"], json!(["b", "d"]));
+}
+
+#[tokio::test(start_paused = true)]
+async fn bad_recipients_are_errors() {
+    for (to, error) in [
+        (json!([]), "empty set"),
+        (json!(["b", "nobody"]), "unknown actor \"nobody\""),
+        (json!(["a", "b"]), "itself together with other actors"),
+    ] {
+        let (result, heard, _) = speak(to.clone()).await;
+        let message = format!("{:#}", result.unwrap_err());
+        assert!(message.contains(error), "{to}: {message}");
+        assert!(heard.is_empty(), "{to}");
+    }
 }

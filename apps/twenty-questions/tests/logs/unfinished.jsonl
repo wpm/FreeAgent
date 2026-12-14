@@ -1,0 +1,10 @@
+{"time": "2026-12-14T10:00:00.000Z", "run": "00000000-0000-0000-0000-000000000001", "event": "start"}
+{"time": "2026-12-14T10:00:00.500Z", "run": "00000000-0000-0000-0000-000000000001", "event": "log", "actor": "host", "data": {"tool": "classify", "secret": "a teapot", "source": "config"}}
+{"time": "2026-12-14T10:00:01.000Z", "run": "00000000-0000-0000-0000-000000000001", "event": "send", "message": {"id": "host/2", "from": "host", "to": null, "payload": "I'm thinking of an object."}, "recipients": []}
+{"time": "2026-12-14T10:00:01.000Z", "run": "00000000-0000-0000-0000-000000000001", "event": "log", "actor": "host", "data": {"tool": "classify", "announce": "The game begins: 20 questions, 15m"}}
+{"time": "2026-12-14T10:00:03.000Z", "run": "00000000-0000-0000-0000-000000000001", "event": "send", "message": {"id": "alice/1", "from": "alice", "to": null, "payload": "Let's ask if it's alive?"}, "recipients": []}
+{"time": "2026-12-14T10:00:04.000Z", "run": "00000000-0000-0000-0000-000000000001", "event": "log", "actor": "bob", "data": {"reconsider": {"draft": {}, "arrived": ["alice/1"]}}}
+{"time": "2026-12-14T10:00:05.000Z", "run": "00000000-0000-0000-0000-000000000001", "event": "send", "message": {"id": "bob/1", "from": "bob", "to": null, "payload": "Host: is it alive?"}, "recipients": []}
+{"time": "2026-12-14T10:00:07.000Z", "run": "00000000-0000-0000-0000-000000000001", "event": "send", "message": {"id": "alice/2", "from": "alice", "to": null, "payload": "Host: is it alive?"}, "recipients": []}
+{"time": "2026-12-14T10:00:08.000Z", "run": "00000000-0000-0000-0000-000000000001", "event": "log", "actor": "host", "data": {"tool": "classify", "classification": {"message": "alice/1", "addressed_to_host": false, "kind": "chatter"}}}
+{"time": "2026-12-14T10:00:09.000Z", "run": "00000000-0000-0000-0000-000000000001", "event": "stop"}
