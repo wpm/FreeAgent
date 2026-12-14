@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use free_agent::{Actor, Config, Context, Environment, Message};
+use free_agent::{Actor, ActorSpec, Config, Context, Environment, Message};
 use serde_json::{Value, json};
 use tokio::sync::{Barrier, oneshot};
 
@@ -143,12 +143,43 @@ async fn a_failing_handler_stops_the_run_with_its_error() {
     );
 }
 
-/// Builds the one kind of actor these tests configure in YAML.
-fn build(kind: &str) -> anyhow::Result<Box<dyn Actor>> {
-    match kind {
+/// Builds the kinds of actor these tests configure in YAML: `impatient`,
+/// and `told`, which logs the settings it was built with.
+fn build(spec: &ActorSpec) -> anyhow::Result<Box<dyn Actor>> {
+    match spec.kind {
         "impatient" => Ok(Box::new(Impatient)),
-        _ => anyhow::bail!("no kind of actor is called {kind:?}"),
+        "told" => Ok(Box::new(Told(spec.settings.clone()))),
+        kind => anyhow::bail!("no kind of actor is called {kind:?}"),
     }
+}
+
+/// Logs the settings it was built with, then stops the run.
+struct Told(free_agent::ActorSettings);
+
+#[async_trait(?Send)]
+impl Actor for Told {
+    async fn handle(&self, _: Message, ctx: &Context) -> anyhow::Result<()> {
+        ctx.log(&self.0);
+        ctx.stop();
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn builders_get_settings_merged_with_the_defaults() {
+    let config = Config::from_yaml(
+        "defaults: { temperature: 0.8, model: m }\nactors: { a: { kind: told, thoughts: [go], temperature: 0.2 } }",
+    )
+    .unwrap();
+    let log = Buffer::default();
+    Environment::from_config(&config, build, log.clone())
+        .unwrap()
+        .start(pending())
+        .await
+        .unwrap();
+    let lines = log.lines();
+    let logged = lines.iter().find(|l| l["event"] == "log").unwrap();
+    assert_eq!(logged["data"], json!({ "temperature": 0.2, "model": "m" }));
 }
 
 #[tokio::test]
@@ -170,10 +201,16 @@ async fn a_configuration_builds_its_actors_with_their_thoughts() {
 }
 
 #[test]
-fn unknown_kinds_and_fields_are_refused() {
+fn unknown_kinds_are_refused_and_name_the_actor() {
     let bad_kind = Config::from_yaml("actors: { a: { kind: nope } }").unwrap();
-    assert!(Environment::from_config(&bad_kind, build, Buffer::default()).is_err());
-    assert!(Config::from_yaml("actors: { a: { kind: impatient, colour: red } }").is_err());
+    let Err(error) = Environment::from_config(&bad_kind, build, Buffer::default()) else {
+        panic!("built an unknown kind");
+    };
+    let error = format!("{error:#}");
+    assert!(
+        error.contains("\"a\"") && error.contains("\"nope\""),
+        "{error}"
+    );
 }
 
 /// A log destination that refuses every write.

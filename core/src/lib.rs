@@ -11,7 +11,8 @@
 //!
 //! What kinds of actor exist is up to the program running them: an app
 //! hands [`Environment::from_config`] a function that builds an actor from
-//! the kind its configuration names.
+//! the kind its configuration names and its settings, merged with the
+//! settings all actors share.
 //!
 //! Choosing an LLM for an actor is the `model-discovery` crate; the
 //! [`models`] module holds Free Agent's settings for it.
@@ -69,5 +70,5 @@ mod log;
 pub mod models;
 
 pub use actor::{Actor, Context, to};
-pub use environment::Environment;
-pub use free_agent_types::{ActorConfig, Config, Event, Message};
+pub use environment::{ActorSpec, Environment};
+pub use free_agent_types::{ActorConfig, ActorSettings, Config, Event, Message};

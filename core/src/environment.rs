@@ -15,7 +15,23 @@ use uuid::Uuid;
 
 use crate::actor::{Mailbox, RunServices, Timer};
 use crate::log::Logger;
-use crate::{Actor, Config, Context, Event, Message};
+use crate::{Actor, ActorSettings, Config, Context, Event, Message};
+
+/// What a program's builder is given to make one actor of a
+/// configuration (see [`Environment::from_config`]).
+#[derive(Debug)]
+pub struct ActorSpec<'a> {
+    /// The actor's name.
+    pub name: &'a str,
+    /// Its kind, which decides what the builder makes.
+    pub kind: &'a str,
+    /// Its own settings merged over the configuration's defaults (see
+    /// [`Config::settings`]), for the kind to deserialize into its own
+    /// type.
+    pub settings: ActorSettings,
+    /// The whole configuration: its named prompts, and the other actors.
+    pub config: &'a Config,
+}
 
 struct Entry {
     name: String,
@@ -45,8 +61,9 @@ impl Environment {
     }
 
     /// An environment holding the actors `config` describes, ready to
-    /// start. `build` makes each actor from the kind its configuration
-    /// names; the kinds are the program's own, such as an app's.
+    /// start. `build` makes each actor from its [`ActorSpec`]: the kind its
+    /// configuration names, and its settings merged with the defaults. The
+    /// kinds are the program's own, such as an app's.
     ///
     /// # Errors
     ///
@@ -54,12 +71,19 @@ impl Environment {
     /// actors have one name.
     pub fn from_config(
         config: &Config,
-        build: impl Fn(&str) -> anyhow::Result<Box<dyn Actor>>,
+        build: impl Fn(&ActorSpec) -> anyhow::Result<Box<dyn Actor>>,
         log: impl Write + 'static,
     ) -> anyhow::Result<Self> {
         let mut env = Environment::new(log);
         for (name, actor) in &config.actors {
-            let built = build(&actor.kind).with_context(|| format!("building actor {name:?}"))?;
+            let spec = ActorSpec {
+                name,
+                kind: &actor.kind,
+                // Cannot fail: the actor is in the configuration.
+                settings: config.settings(name).unwrap_or_default(),
+                config,
+            };
+            let built = build(&spec).with_context(|| format!("building actor {name:?}"))?;
             env.add(name.clone(), built, actor.thoughts.clone())?;
         }
         Ok(env)
