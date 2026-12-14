@@ -6,7 +6,8 @@
 //!
 //! `anthropic` needs `ANTHROPIC_API_KEY` in the OS keychain (see
 //! `free-agent-models key set`) or the environment, and spends one output
-//! token on the ping.
+//! token on the ping. `a_wrong_key_is_an_auth_failure` needs only the
+//! network: it sends a made-up key.
 
 use free_agent_models::secret::os;
 use free_agent_models::{Catalog, Fetch, Health, Http, ModelSpec, builtin};
@@ -43,7 +44,7 @@ async fn anthropic() {
 }
 
 #[tokio::test]
-#[ignore = "needs ANTHROPIC_API_KEY"]
+#[ignore = "needs the network"]
 async fn a_wrong_key_is_an_auth_failure() {
     use free_agent_models::secret::Environment;
     let mut endpoint = builtin()["anthropic"].clone();
