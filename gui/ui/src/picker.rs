@@ -6,6 +6,8 @@
 //! a fresh one in the background, it says so, and every picker asks
 //! again.
 
+use std::collections::BTreeMap;
+
 use leptos::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -21,6 +23,9 @@ pub struct Endpoint {
     /// The keychain entry, or environment variable, that holds the key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key_name: Option<String>,
+    /// Headers sent with every request, beyond the key.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub headers: BTreeMap<String, String>,
 }
 
 /// A model on an endpoint, as a configuration names it. The desktop app's
@@ -168,6 +173,7 @@ pub fn ModelPicker(
             .unwrap_or(Endpoint {
                 base_url: url,
                 key_name: None,
+                headers: BTreeMap::new(),
             });
         endpoint.set(Some(chosen));
     };

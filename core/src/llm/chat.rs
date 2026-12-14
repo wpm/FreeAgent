@@ -148,7 +148,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const REPLY_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// OpenAI-compatible chat completions: `POST {base_url}/chat/completions`,
-/// with the endpoint's key as a Bearer token.
+/// with the endpoint's key as a Bearer token and its headers.
 pub struct Http {
     client: reqwest::Client,
     endpoint: Endpoint,
@@ -273,8 +273,8 @@ impl Chat for Http {
     async fn complete(&self, request: &Request<'_>) -> Result<Reply, ChatError> {
         let url = self.endpoint.url("chat/completions");
         let mut post = self
-            .client
-            .post(&url)
+            .endpoint
+            .apply_headers(self.client.post(&url))
             .timeout(REPLY_TIMEOUT)
             .json(&body(request));
         if let Some(key) = &self.key {
