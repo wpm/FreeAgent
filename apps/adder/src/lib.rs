@@ -6,22 +6,23 @@
 
 use anyhow::{Context as _, bail};
 use async_trait::async_trait;
-use free_agent::{Actor, Context, Message, to};
+use free_agent::{Actor, ActorSpec, Context, Message, to};
 use serde::Deserialize;
 
 /// The kinds of actor an Adder configuration can name.
 pub const KINDS: &[&str] = &["asker", "adder"];
 
-/// Builds an actor of one of [`KINDS`].
+/// Builds an actor of one of [`KINDS`]. Adder's kinds have no settings,
+/// and ignore any they are given.
 ///
 /// # Errors
 ///
-/// When `kind` is not one of [`KINDS`].
-pub fn build(kind: &str) -> anyhow::Result<Box<dyn Actor>> {
-    Ok(match kind {
+/// When the kind is not one of [`KINDS`].
+pub fn build(spec: &ActorSpec) -> anyhow::Result<Box<dyn Actor>> {
+    Ok(match spec.kind {
         "asker" => Box::new(Asker),
         "adder" => Box::new(Adder),
-        _ => bail!("no kind of actor is called {kind:?}"),
+        kind => bail!("no kind of actor is called {kind:?}"),
     })
 }
 

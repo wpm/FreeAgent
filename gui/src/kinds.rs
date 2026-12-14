@@ -4,12 +4,12 @@
 //! configuration may name kinds from any app.
 
 use anyhow::bail;
-use free_agent::Actor;
+use free_agent::{Actor, ActorSpec};
 
 /// An app's kinds of actor, and how to build one.
 struct App {
     kinds: &'static [&'static str],
-    build: fn(&str) -> anyhow::Result<Box<dyn Actor>>,
+    build: fn(&ActorSpec) -> anyhow::Result<Box<dyn Actor>>,
 }
 
 const APPS: &[App] = &[App {
@@ -17,11 +17,11 @@ const APPS: &[App] = &[App {
     build: free_agent_adder::build,
 }];
 
-/// Builds an actor of `kind`, whichever app it comes from.
-pub fn build(kind: &str) -> anyhow::Result<Box<dyn Actor>> {
-    match APPS.iter().find(|app| app.kinds.contains(&kind)) {
-        Some(app) => (app.build)(kind),
-        None => bail!("no kind of actor is called {kind:?}"),
+/// Builds the actor `spec` describes, whichever app its kind comes from.
+pub fn build(spec: &ActorSpec) -> anyhow::Result<Box<dyn Actor>> {
+    match APPS.iter().find(|app| app.kinds.contains(&spec.kind)) {
+        Some(app) => (app.build)(spec),
+        None => bail!("no kind of actor is called {:?}", spec.kind),
     }
 }
 
@@ -39,11 +39,21 @@ mod tests {
         }
     }
 
+    fn spec<'a>(kind: &'a str, config: &'a free_agent::Config) -> ActorSpec<'a> {
+        ActorSpec {
+            name: "a",
+            kind,
+            settings: Default::default(),
+            config,
+        }
+    }
+
     #[test]
     fn builds_every_kind_and_refuses_others() {
+        let config = free_agent::Config::default();
         for kind in APPS.iter().flat_map(|app| app.kinds) {
-            assert!(build(kind).is_ok(), "{kind}");
+            assert!(build(&spec(kind, &config)).is_ok(), "{kind}");
         }
-        assert!(build("nope").is_err());
+        assert!(build(&spec("nope", &config)).is_err());
     }
 }
