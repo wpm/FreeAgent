@@ -51,7 +51,7 @@ fn questions() -> u32 {
 }
 
 /// What the host's model says one message is.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Classification {
     /// The message's id, such as `bob/7`.
     pub message: String,
