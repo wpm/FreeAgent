@@ -25,7 +25,10 @@ pub struct Listing {
     /// When the list was fetched; `None` if it never has been.
     pub fetched_at: Option<SystemTime>,
     /// The models, in the order the endpoint gave them. Kept through a
-    /// failed refresh: an old list is better than none.
+    /// failed refresh: an old list is better than none. Shared, not
+    /// copied, by every clone of the listing: a picker asks for it often,
+    /// and some lists are long (OpenRouter's has hundreds of models, each
+    /// with a description and prices).
     pub models: Arc<[ModelInfo]>,
     /// Whether a fresh list is being fetched.
     pub refreshing: bool,
@@ -177,7 +180,7 @@ pub trait Fetch: Send + Sync + 'static {
 /// list does. A provider that pages differently gives its first page.
 pub struct Http<K> {
     client: reqwest::Client,
-    keys: Arc<K>,
+    keys: K,
 }
 
 /// How long a server has to accept a connection.
@@ -188,7 +191,7 @@ const LIST_TIMEOUT: Duration = Duration::from_secs(30);
 /// first.
 const PING_TIMEOUT: Duration = Duration::from_secs(120);
 
-impl<K: Keys + 'static> Http<K> {
+impl<K: Keys + Clone + 'static> Http<K> {
     /// Fetch with `keys`.
     pub fn new(keys: K) -> Self {
         Self {
@@ -196,7 +199,7 @@ impl<K: Keys + 'static> Http<K> {
                 .connect_timeout(CONNECT_TIMEOUT)
                 .build()
                 .expect("a client with rustls and a timeout builds"),
-            keys: Arc::new(keys),
+            keys,
         }
     }
 
@@ -210,7 +213,7 @@ impl<K: Keys + 'static> Http<K> {
     /// When there is no key, the request fails, or the answer is not a
     /// chat completion.
     pub async fn ping(&self, spec: &ModelSpec) -> Result<Duration, FetchError> {
-        let key = key(&*self.keys, &spec.endpoint)?;
+        let key = key(&self.keys, &spec.endpoint)?;
         let url = spec.endpoint.url("chat/completions");
         let mut request = self
             .client
@@ -244,7 +247,7 @@ impl<K: Keys + 'static> Http<K> {
 }
 
 /// The key `endpoint` needs, from `keys`: `None` if it needs none.
-fn key(keys: &dyn Keys, endpoint: &Endpoint) -> Result<Option<SecretString>, FetchError> {
+fn key(keys: &impl Keys, endpoint: &Endpoint) -> Result<Option<SecretString>, FetchError> {
     let Some(name) = &endpoint.key_name else {
         return Ok(None);
     };
@@ -295,13 +298,13 @@ struct Page {
     last_id: Option<String>,
 }
 
-impl<K: Keys + 'static> Fetch for Http<K> {
+impl<K: Keys + Clone + 'static> Fetch for Http<K> {
     fn fetch(&self, endpoint: &Endpoint) -> BoxFuture<'static, Result<Vec<ModelInfo>, FetchError>> {
         let client = self.client.clone();
-        let keys = Arc::clone(&self.keys);
+        let keys = self.keys.clone();
         let endpoint = endpoint.clone();
         Box::pin(async move {
-            let key = key(&*keys, &endpoint)?;
+            let key = key(&keys, &endpoint)?;
             let url = endpoint.url("models");
             let mut models = Vec::new();
             let mut after: Option<String> = None;
@@ -346,7 +349,7 @@ pub struct Catalog {
 struct Inner {
     fetch: Box<dyn Fetch>,
     ttl: Duration,
-    listings: Mutex<HashMap<Endpoint, Arc<watch::Sender<Listing>>>>,
+    listings: Mutex<HashMap<Endpoint, watch::Sender<Listing>>>,
 }
 
 impl Catalog {
@@ -371,14 +374,13 @@ impl Catalog {
     }
 
     /// The sender for `endpoint`'s listing, made empty if it is new.
-    fn sender(&self, endpoint: &Endpoint) -> Arc<watch::Sender<Listing>> {
+    fn sender(&self, endpoint: &Endpoint) -> watch::Sender<Listing> {
         let endpoint = endpoint.normalized();
         let mut listings = self.inner.listings.lock().expect("no panic holds the lock");
-        Arc::clone(
-            listings
-                .entry(endpoint.clone())
-                .or_insert_with(|| Arc::new(watch::channel(Listing::empty(endpoint)).0)),
-        )
+        listings
+            .entry(endpoint.clone())
+            .or_insert_with(|| watch::channel(Listing::empty(endpoint)).0)
+            .clone()
     }
 
     /// What is cached for `endpoint`, now: empty if nothing has been
@@ -418,7 +420,7 @@ impl Catalog {
             // The sender lives as long as `sender` does.
             return done.expect("the sender is held here").clone();
         }
-        let mut pending = Pending(Some(Arc::clone(&sender)));
+        let mut pending = Pending(Some(sender.clone()));
         let endpoint = sender.borrow().endpoint.clone();
         let result = self.inner.fetch.fetch(&endpoint).await;
         pending.0 = None;
@@ -507,7 +509,7 @@ impl Catalog {
 
 /// A refresh under way. Dropped before it ends, it puts the listing back
 /// to idle, so the next refresh fetches.
-struct Pending(Option<Arc<watch::Sender<Listing>>>);
+struct Pending(Option<watch::Sender<Listing>>);
 
 impl Drop for Pending {
     fn drop(&mut self) {
