@@ -1,6 +1,6 @@
 //! The [`Environment`]: one run of many actors, from start to stop.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::io::Write;
 
 use anyhow::{Context as _, bail};
@@ -127,7 +127,7 @@ impl Environment {
         let mut stop_when = std::pin::pin!(stop_when);
         let mut actors: Vec<(String, Box<dyn Actor>)> = Vec::new();
         let mut queues = SelectAll::new();
-        let mut mailboxes = HashMap::new();
+        let mut mailboxes = BTreeMap::new();
         let mut inceptions = Vec::new();
         for (i, e) in self.entries.into_iter().enumerate() {
             mailboxes.insert(e.name.clone(), e.mailbox);

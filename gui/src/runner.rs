@@ -99,7 +99,7 @@ mod tests {
             {
                 let shown = shown.clone();
                 move |event| {
-                    if let Event::Send { message } = event {
+                    if let Event::Send { message, .. } = event {
                         shown.lock().unwrap().push(message.to_string());
                     }
                 }

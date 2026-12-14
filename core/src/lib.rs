@@ -2,7 +2,7 @@
 //!
 //! A run has one [`Environment`] and many [`Actor`]s. Actors never share
 //! state; they know each other by name only and act on the world solely by
-//! [`Context::send`]. An actor acts on its own initiative by sending messages
+//! [`Context::send`], to a set of actors or to everyone. An actor acts on its own initiative by sending messages
 //! to itself (thoughts). Each actor has one queue, holding received messages
 //! and thoughts together. The environment takes from every actor's queue in
 //! one loop, with many handler calls in flight at once, and
@@ -24,7 +24,7 @@
 //!
 //! ```
 //! use async_trait::async_trait;
-//! use free_agent::{Actor, Context, Environment, Message};
+//! use free_agent::{Actor, Context, Environment, Message, to};
 //! use serde_json::json;
 //!
 //! struct Echo;
@@ -32,7 +32,7 @@
 //! #[async_trait(?Send)]
 //! impl Actor for Echo {
 //!     async fn handle(&self, message: Message, ctx: &Context) -> anyhow::Result<()> {
-//!         ctx.send(&message.from, message.payload)
+//!         ctx.send(to(&message.from), message.payload)
 //!     }
 //! }
 //!
@@ -42,7 +42,7 @@
 //! impl Actor for Greeter {
 //!     async fn handle(&self, message: Message, ctx: &Context) -> anyhow::Result<()> {
 //!         if message.is_thought() {
-//!             ctx.send("echo", message.payload)
+//!             ctx.send(to("echo"), message.payload)
 //!         } else {
 //!             ctx.stop();
 //!             Ok(())
@@ -68,6 +68,6 @@ mod environment;
 mod log;
 pub mod models;
 
-pub use actor::{Actor, Context};
+pub use actor::{Actor, Context, to};
 pub use environment::Environment;
 pub use free_agent_types::{ActorConfig, Config, Event, Message};

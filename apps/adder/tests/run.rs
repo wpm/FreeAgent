@@ -56,9 +56,9 @@ async fn asks_answers_and_stops() {
         .map(|l| &l["message"])
         .collect();
     assert_eq!(sends[1]["payload"], json!([2, 3]));
-    assert_eq!(sends[1]["to"], "adder");
+    assert_eq!(sends[1]["to"], json!(["adder"]));
     assert_eq!(sends[2]["payload"], 5);
-    assert_eq!(sends[2]["to"], "asker");
+    assert_eq!(sends[2]["to"], json!(["asker"]));
     assert_eq!(lines.last().unwrap()["by"], "asker");
     let run = &lines[0]["run"];
     assert!(lines.iter().all(|l| &l["run"] == run));
