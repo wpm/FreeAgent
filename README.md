@@ -43,6 +43,14 @@ flowchart LR
   T --> LOG[("JSONL log")]
 ```
 
+### Choosing a model
+
+The `models` crate is the part of a model picker below the UI: OpenAI-compatible endpoints (a built-in set plus your own), each one's model list (cached, refreshed in the background, with health), and remembered choices. See [models/README.md](models/README.md).
+
+```sh
+cargo run -p free-agent-models -- check
+```
+
 ## Model
 
 A run has one **environment** and many **agents**. A referee, when a game needs one, is just an agent.

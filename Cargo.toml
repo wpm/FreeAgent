@@ -8,8 +8,9 @@ repository = "https://github.com/wpm/FreeAgent"
 
 [workspace]
 # The library and CLI are this package; `app` is the Leptos front end and
-# `desktop` the Tauri app that hosts it and runs the agents.
-members = [".", "app", "desktop"]
+# `desktop` the Tauri app that hosts it and runs the agents; `models` is
+# choosing an LLM for an agent (endpoints, catalogs, selections).
+members = [".", "app", "desktop", "models"]
 
 [features]
 default = ["cli"]
