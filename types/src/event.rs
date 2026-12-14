@@ -1,3 +1,5 @@
+//! What a run reports: its log lines and what a front end shows.
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -11,26 +13,46 @@ pub enum Event {
     /// The program started the environment.
     Start,
     /// An actor sent a message (to a peer, or to itself as a thought).
-    Send { message: Message },
+    Send {
+        /// The message sent.
+        message: Message,
+    },
     /// An actor set a timer: `payload` will become one of its thoughts
     /// after `delay_ms` milliseconds, unless the run stops first.
     Timer {
+        /// The actor that set the timer.
         actor: String,
+        /// How long until the thought, in milliseconds.
         delay_ms: u64,
+        /// The thought to come.
         payload: Value,
     },
     /// The environment handed a message to its recipient's handler.
-    Deliver { actor: String, id: String },
+    Deliver {
+        /// The recipient.
+        actor: String,
+        /// The message's id.
+        id: String,
+    },
     /// An actor's own annotation.
-    Log { actor: String, data: Value },
+    Log {
+        /// The actor that logged it.
+        actor: String,
+        /// What it logged.
+        data: Value,
+    },
     /// A handler failed; the run stops with this error.
     Error {
+        /// The actor whose handler failed.
         actor: String,
+        /// The id of the message it was handling.
         id: String,
+        /// What went wrong.
         error: String,
     },
     /// The run stopped, by an actor or (`by` absent) from outside.
     Stop {
+        /// The actor that stopped the run, if one did.
         #[serde(skip_serializing_if = "Option::is_none")]
         by: Option<String>,
     },

@@ -1,3 +1,5 @@
+//! Actors and the [`Context`] their handlers act through.
+
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::time::Duration;
@@ -27,6 +29,13 @@ use crate::{Event, Message};
 /// `.await`. [`Context`] holds none of it.
 #[async_trait(?Send)]
 pub trait Actor {
+    /// Handle one `message`, received or a thought, acting through `ctx`.
+    ///
+    /// # Errors
+    ///
+    /// An error stops the run: the environment logs it as an
+    /// [`Event::Error`] and [`Environment::start`](crate::Environment::start)
+    /// returns it.
     async fn handle(&self, message: Message, ctx: &Context) -> anyhow::Result<()>;
 }
 
@@ -108,8 +117,13 @@ impl<'run> Context<'run> {
     }
 
     /// Sends `payload` to the actor named `to`. Sending to yourself is a
-    /// thought: it goes on your own queue, like any message you receive. After the run has
-    /// stopped, sending does nothing.
+    /// thought: it goes on your own queue, like any message you receive.
+    /// After the run has stopped, sending does nothing.
+    ///
+    /// # Errors
+    ///
+    /// When there is no actor named `to`, or `payload` cannot be
+    /// serialized.
     pub fn send(&self, to: &str, payload: impl Serialize) -> anyhow::Result<()> {
         let Some(mailbox) = self.run.mailboxes.get(to) else {
             bail!("{} sent to unknown actor {to:?}", self.name);
@@ -134,6 +148,10 @@ impl<'run> Context<'run> {
     }
 
     /// Puts `payload` on this actor's own queue as a thought.
+    ///
+    /// # Errors
+    ///
+    /// When `payload` cannot be serialized.
     pub fn think(&self, payload: impl Serialize) -> anyhow::Result<()> {
         self.send(&self.name, payload)
     }
@@ -143,6 +161,10 @@ impl<'run> Context<'run> {
     /// call. A timer cannot be cancelled: an actor that no longer wants one
     /// recognizes it when it arrives (by a number it put in the payload,
     /// say) and ignores it. After the run has stopped, this does nothing.
+    ///
+    /// # Errors
+    ///
+    /// When `payload` cannot be serialized.
     pub fn think_after(&self, delay: Duration, payload: impl Serialize) -> anyhow::Result<()> {
         if self.run.is_stopped() {
             return Ok(());

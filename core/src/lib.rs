@@ -16,6 +16,50 @@
 //! Choosing an LLM for an actor is the `model-discovery` crate; the
 //! [`models`] module holds Free Agent's settings for it.
 //!
+//! # Example
+//!
+//! An echo actor that answers every message with its own payload, and a
+//! greeter that starts with one thought, sends it, and stops the run on the
+//! answer:
+//!
+//! ```
+//! use async_trait::async_trait;
+//! use free_agent::{Actor, Context, Environment, Message};
+//! use serde_json::json;
+//!
+//! struct Echo;
+//!
+//! #[async_trait(?Send)]
+//! impl Actor for Echo {
+//!     async fn handle(&self, message: Message, ctx: &Context) -> anyhow::Result<()> {
+//!         ctx.send(&message.from, message.payload)
+//!     }
+//! }
+//!
+//! struct Greeter;
+//!
+//! #[async_trait(?Send)]
+//! impl Actor for Greeter {
+//!     async fn handle(&self, message: Message, ctx: &Context) -> anyhow::Result<()> {
+//!         if message.is_thought() {
+//!             ctx.send("echo", message.payload)
+//!         } else {
+//!             ctx.stop();
+//!             Ok(())
+//!         }
+//!     }
+//! }
+//!
+//! # #[tokio::main(flavor = "current_thread")]
+//! # async fn main() -> anyhow::Result<()> {
+//! let mut env = Environment::new(std::io::sink());
+//! env.add("echo", Box::new(Echo), vec![])?;
+//! env.add("greeter", Box::new(Greeter), vec![json!("hello")])?;
+//! env.start(std::future::pending()).await?;
+//! # Ok(())
+//! # }
+//! ```
+//!
 //! The data these share with other programs, such as the desktop app's
 //! front end, lives in `free-agent-types`; it is re-exported here.
 
