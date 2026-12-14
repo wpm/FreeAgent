@@ -2,46 +2,12 @@
 
 use std::cell::RefCell;
 use std::io::{self, BufWriter, Write};
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::SystemTime;
 
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde::Serialize;
 use uuid::Uuid;
 
-use crate::Message;
-
-/// What the log records. Every line also carries `time` and `run`. It
-/// deserializes too, for a front end that receives events from elsewhere.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(tag = "event", rename_all = "snake_case")]
-pub enum Event {
-    /// The program started the environment.
-    Start,
-    /// An agent sent a message (to a peer, or to itself as a thought).
-    Send { message: Message },
-    /// An agent set a timer: `payload` will become one of its thoughts
-    /// after `delay_ms` milliseconds, unless the run stops first.
-    Timer {
-        agent: String,
-        delay_ms: u64,
-        payload: Value,
-    },
-    /// The environment handed a message to its recipient's handler.
-    Deliver { agent: String, id: String },
-    /// An agent's own annotation.
-    Log { agent: String, data: Value },
-    /// A handler failed; the run stops with this error.
-    Error {
-        agent: String,
-        id: String,
-        error: String,
-    },
-    /// The run stopped, by an agent or (`by` absent) from outside.
-    Stop {
-        #[serde(skip_serializing_if = "Option::is_none")]
-        by: Option<String>,
-    },
-}
+use crate::Event;
 
 #[derive(Serialize)]
 struct Line<'a> {
@@ -88,7 +54,7 @@ impl Logger {
             return;
         }
         let line = Line {
-            time: humantime::format_rfc3339_micros(now()).to_string(),
+            time: humantime::format_rfc3339_micros(SystemTime::now()).to_string(),
             run: self.run,
             event: &event,
         };
@@ -108,13 +74,4 @@ impl Logger {
             None => self.out.into_inner().flush(),
         }
     }
-}
-
-/// The time now. `std`'s clock panics in the browser, so read the
-/// platform's and express it as a `std` time, which formats anywhere.
-fn now() -> std::time::SystemTime {
-    let since_epoch = web_time::SystemTime::now()
-        .duration_since(web_time::UNIX_EPOCH)
-        .unwrap_or(Duration::ZERO);
-    UNIX_EPOCH + since_epoch
 }

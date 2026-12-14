@@ -6,8 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use free_agent::config::Config;
-use free_agent::{Agent, Context, Environment, Message};
+use free_agent::{Agent, Config, Context, Environment, Message};
 use serde_json::{Value, json};
 use tokio::sync::{Barrier, oneshot};
 
@@ -43,8 +42,7 @@ fn events(lines: &[Value]) -> Vec<&str> {
 async fn arithmetic_asks_answers_and_stops() {
     let config = Config::from_yaml(include_str!("../examples/arithmetic.yaml")).unwrap();
     let log = Buffer::default();
-    config
-        .environment(log.clone())
+    Environment::from_config(&config, log.clone())
         .unwrap()
         .start(pending())
         .await
@@ -176,7 +174,7 @@ async fn a_failing_handler_stops_the_run_with_its_error() {
 #[test]
 fn unknown_kinds_and_fields_are_refused() {
     let bad_kind = Config::from_yaml("agents: { a: { kind: nope } }").unwrap();
-    assert!(bad_kind.environment(Buffer::default()).is_err());
+    assert!(Environment::from_config(&bad_kind, Buffer::default()).is_err());
     assert!(Config::from_yaml("agents: { a: { kind: adder, colour: red } }").is_err());
 }
 
@@ -195,8 +193,7 @@ impl Write for Broken {
 #[tokio::test]
 async fn a_log_that_cannot_be_written_fails_the_run() {
     let config = Config::from_yaml(include_str!("../examples/arithmetic.yaml")).unwrap();
-    let error = config
-        .environment(Broken)
+    let error = Environment::from_config(&config, Broken)
         .unwrap()
         .start(pending())
         .await

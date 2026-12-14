@@ -9,8 +9,7 @@
 mod properties;
 mod tauri;
 
-use free_agent::Event;
-use free_agent::config::Config;
+use free_agent_types::{Config, Event};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use leptos_rich_chat::{Look, Names, Position, RichChatStyle, Transcript};

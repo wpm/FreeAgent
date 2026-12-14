@@ -9,14 +9,15 @@
 //! writes every send and delivery to a JSONL log. A run ends only when
 //! someone calls stop.
 
+//!
+//! The data these share with other programs, such as the desktop app's
+//! front end, lives in `free-agent-types`; it is re-exported here.
+
 mod agent;
-pub mod config;
 mod environment;
 mod log;
-mod message;
 pub mod scenarios;
 
 pub use agent::{Agent, Context};
 pub use environment::Environment;
-pub use log::Event;
-pub use message::Message;
+pub use free_agent_types::{AgentConfig, Config, Event, Message};
