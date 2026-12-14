@@ -6,7 +6,7 @@
 
 use anyhow::{Context as _, bail};
 use async_trait::async_trait;
-use free_agent::{Actor, Context, Message};
+use free_agent::{Actor, Context, Message, to};
 use serde::Deserialize;
 
 /// The kinds of actor an Adder configuration can name.
@@ -40,7 +40,7 @@ impl Actor for Asker {
     async fn handle(&self, message: Message, ctx: &Context) -> anyhow::Result<()> {
         if message.is_thought() {
             let Ask { to, numbers } = serde_json::from_value(message.payload)?;
-            ctx.send(&to, numbers)
+            ctx.send(free_agent::to(&to), numbers)
         } else {
             ctx.log(serde_json::json!({ "answer": message.payload, "from": message.from }));
             ctx.stop();
@@ -57,7 +57,7 @@ impl Actor for Adder {
     async fn handle(&self, message: Message, ctx: &Context) -> anyhow::Result<()> {
         let numbers: Vec<i64> =
             serde_json::from_value(message.payload).context("expected a list of whole numbers")?;
-        ctx.send(&message.from, sum(&numbers)?)
+        ctx.send(to(&message.from), sum(&numbers)?)
     }
 }
 

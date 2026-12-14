@@ -120,7 +120,7 @@ fn App() -> impl IntoView {
                 loaded.set(Some(current));
             }
             tauri::listen("episode-event", move |event: Event| match event {
-                Event::Send { message } => transcript.update(|all| {
+                Event::Send { message, .. } => transcript.update(|all| {
                     all.push(leptos_rich_chat::Message::new(
                         message.id.clone(),
                         message.from.clone(),
