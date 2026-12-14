@@ -9,8 +9,9 @@ use std::io::Write;
 use std::thread::JoinHandle;
 
 use free_agent::{Config, Environment, Event};
-use free_agent_adder::build;
 use tokio::sync::oneshot;
+
+use crate::kinds::build;
 
 /// A running episode. Dropping it, or calling [`stop`](Self::stop), stops
 /// the episode.
@@ -84,7 +85,7 @@ mod tests {
 
     use super::*;
 
-    const ARITHMETIC: &str = include_str!("../../adder.yaml");
+    const ARITHMETIC: &str = include_str!("../../apps/adder/adder.yaml");
 
     #[test]
     fn runs_an_episode_and_reports_it() {

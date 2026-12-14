@@ -1,17 +1,18 @@
 //! Adder, the first Free Agent app: an asker sends numbers to an adder, the
 //! adder answers with their sum, and the asker stops the run.
 //!
-//! It runs from the command line (`adder`) or as a desktop app
-//! (`adder-desktop`, with the `desktop` feature). Both build their actors
-//! with [`build`].
+//! It runs from the command line (`adder`), or in the Free Agent desktop
+//! app, which builds its actors with [`build`] too.
 
 use anyhow::{Context as _, bail};
 use async_trait::async_trait;
 use free_agent::{Actor, Context, Message};
 use serde::Deserialize;
 
-/// The kinds of actor an Adder configuration can name: `asker` and
-/// `adder`.
+/// The kinds of actor an Adder configuration can name.
+pub const KINDS: &[&str] = &["asker", "adder"];
+
+/// Builds an actor of one of [`KINDS`].
 pub fn build(kind: &str) -> anyhow::Result<Box<dyn Actor>> {
     Ok(match kind {
         "asker" => Box::new(Asker),

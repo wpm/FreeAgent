@@ -11,51 +11,54 @@ flowchart TB
   subgraph adder["apps/adder: free-agent-adder"]
     AL["lib: its kinds of actor"]
     CLI["bin adder (CLI)"]
-    DT["bin adder-desktop (Tauri back end, feature desktop)"]
   end
-  UI["apps/adder/ui: free-agent-adder-ui (Leptos, wasm32)"]
+  GUI["gui: free-agent-gui (Tauri back end)"]
+  UI["gui/ui: free-agent-gui-ui (Leptos, wasm32)"]
   CORE["core: free-agent (actors, environment, log, models)"]
   TYPES["types: free-agent-types (Message, Event, Config)"]
-  CLI & DT --> AL --> CORE --> TYPES
+  CLI --> AL --> CORE --> TYPES
+  GUI --> AL
+  GUI --> CORE
   UI --> TYPES
-  DT -. hosts .-> UI
+  GUI -. hosts .-> UI
 ```
 
 - **`core/`** is the library, `free-agent`: actors, the environment that runs them, the JSONL log, and choosing an LLM (the `models` module).
-- **`types/`** is `free-agent-types`, the data the core shares with front ends. It builds for wasm32; the core is native only and re-exports it.
-- **`apps/<app>/`** is one app, its own crate: its kinds of actor, its own CLI, and its own Tauri back end behind the `desktop` feature, so a CLI-only build skips Tauri. Its configuration files live beside it. **`apps/<app>/ui/`** is its Leptos front end, depending only on `types` and [leptos-rich-chat](https://crates.io/crates/leptos-rich-chat). Apps share no CLI or GUI code yet; that may be factored out once there are more of them.
+- **`types/`** is `free-agent-types`, the data the core shares with the front end. It builds for wasm32; the core is native only and re-exports it.
+- **`apps/<app>/`** is one app, its own crate: its kinds of actor (`KINDS` and `build`) and its own CLI. Its configuration files live beside it. Apps share no CLI code yet; that may be factored out once there are more of them.
+- **`gui/`** is `free-agent-gui`, the one desktop app (Tauri), which loads and runs any app's configuration. It depends on every app crate and builds a configuration's actors from whichever app has the kind. **`gui/ui/`** is its Leptos front end, depending only on `types` and [leptos-rich-chat](https://crates.io/crates/leptos-rich-chat).
 
 ## Try it
 
 ```sh
-cargo run -p free-agent-adder --bin adder -- run apps/adder/adder.yaml
+cargo run -p free-agent-adder -- run apps/adder/adder.yaml
 ```
 
 The actor `asker` starts with one thought: ask `adder` for the sum of `[2, 3]`. It sends `[2, 3]`, `adder` answers `5`, and `asker` stops the run. The JSONL log goes to standard output, or to a file with `--log run.jsonl`.
 
 ### On the desktop
 
-Each app's desktop app is a [Tauri](https://tauri.app) window holding a [Leptos](https://leptos.dev) chatroom, drawn with [leptos-rich-chat](https://crates.io/crates/leptos-rich-chat), that shows every message the actors send, as `Message`'s `Display` writes it.
+The desktop app is a [Tauri](https://tauri.app) window holding a [Leptos](https://leptos.dev) chatroom, drawn with [leptos-rich-chat](https://crates.io/crates/leptos-rich-chat), that shows every message the actors send, as `Message`'s `Display` writes it.
 
 ```sh
 rustup target add wasm32-unknown-unknown
 cargo install --locked trunk
 cargo install --locked tauri-cli --version "^2"   # --locked: unpinned deps break the build
-cd apps/adder
+cd gui
 cargo tauri dev
 cargo tauri build   # a packaged app, in target/release/bundle
 ```
 
 On Linux, Tauri needs WebKitGTK and friends first: see [Tauri's prerequisites](https://tauri.app/start/prerequisites/).
 
-Load a configuration (the same YAML file as above), or pass its path to the app as its one argument, then press **Run**. Run stays disabled until a configuration is loaded. The actors run natively, on a thread of their own, exactly as in the CLI, and each episode writes its JSONL log to the app's log folder (the transcript ends with its path). Each actor gets its own color from a fixed palette (primary colors first) and the actors alternate between the left and right sides, so a configuration looks the same every run. The ⚙ button, or **Settings…** in the menu (Cmd+, on macOS, Ctrl+, elsewhere), opens the properties: a **General** tab (a default model name, not used yet) and, once a configuration is loaded, a **Configuration** tab showing its actors.
+Load a configuration (any app's, such as the YAML file above), or pass its path to the app as its one argument, then press **Run**. Run stays disabled until a configuration is loaded. The actors run natively, on a thread of their own, exactly as in the CLI, and each episode writes its JSONL log to the app's log folder (the transcript ends with its path). Each actor gets its own color from a fixed palette (primary colors first) and the actors alternate between the left and right sides, so a configuration looks the same every run. The ⚙ button, or **Settings…** in the menu (Cmd+, on macOS, Ctrl+, elsewhere), opens the properties: a **General** tab (a default model name, not used yet) and, once a configuration is loaded, a **Configuration** tab showing its actors.
 
 ```mermaid
 flowchart LR
   subgraph window["webview: ui (Leptos, wasm32)"]
     UI["chatroom"]
   end
-  subgraph native["adder-desktop (Tauri, native)"]
+  subgraph native["gui (Tauri, native)"]
     C["commands: open_config, run, stop"]
     T["episode thread: Environment"]
   end

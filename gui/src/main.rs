@@ -1,5 +1,5 @@
-//! Adder on the desktop: the Leptos chatroom (`ui`) in a Tauri window, with
-//! episodes running natively.
+//! Free Agent on the desktop: the Leptos chatroom (`ui`) in a Tauri window,
+//! running any app's configuration natively.
 //!
 //! The window asks for things by command: [`open_config`],
 //! [`current_config`], [`run`] and [`stop`]. A running episode tells the
@@ -7,11 +7,12 @@
 //! records it, and [`FINISHED`] says the episode has stopped.
 //!
 //! Start it with a configuration's path to have that one loaded at once:
-//! `adder-desktop apps/adder/adder.yaml`.
+//! `free-agent-gui apps/adder/adder.yaml`.
 
 // No console window behind the app on Windows, in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod kinds;
 mod runner;
 
 use std::fs::File;
@@ -197,5 +198,5 @@ fn main() {
             stop
         ])
         .run(tauri::generate_context!())
-        .expect("error while running Free Agent Adder");
+        .expect("error while running Free Agent");
 }

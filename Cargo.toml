@@ -1,7 +1,8 @@
 [workspace]
 # `core` is the library, `free-agent`, with model selection as its
-# `models` module; `types` is the data it shares with the front ends.
-# Each app under `apps/` is a crate with its own CLI and its own Tauri
-# back end, plus a `ui` crate for its Leptos front end (wasm32).
-members = ["core", "types", "apps/adder", "apps/adder/ui"]
+# `models` module; `types` is the data it shares with the front end.
+# Each app under `apps/` is a crate holding its kinds of actor and its own
+# CLI. `gui` is the one desktop app (Tauri), which runs any app's
+# configuration; `gui/ui` is its Leptos front end (wasm32).
+members = ["core", "types", "apps/adder", "gui", "gui/ui"]
 resolver = "3"

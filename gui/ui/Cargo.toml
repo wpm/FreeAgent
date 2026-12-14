@@ -1,8 +1,8 @@
 [package]
-name = "free-agent-adder-ui"
+name = "free-agent-gui-ui"
 version = "0.0.0"
 edition = "2024"
-description = "The Leptos front end of the Adder desktop app: a chatroom showing the actors' messages"
+description = "The Leptos front end of the Free Agent desktop app: a chatroom showing the actors' messages"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/wpm/FreeAgent"
 publish = false
@@ -10,7 +10,7 @@ publish = false
 [dependencies]
 # The actors run in the desktop app, natively; the front end needs only
 # the data they report.
-free-agent-types = { path = "../../../types" }
+free-agent-types = { path = "../../types" }
 leptos = { version = "0.8", features = ["csr"] }
 leptos-rich-chat = "0.2"
 js-sys = "0.3"

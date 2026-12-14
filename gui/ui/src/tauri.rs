@@ -1,6 +1,6 @@
 //! The desktop app's side of the conversation: its commands and events,
 //! through the `window.__TAURI__` object Tauri puts in the page
-//! (`withGlobalTauri` in apps/adder/tauri.conf.json).
+//! (`withGlobalTauri` in gui/tauri.conf.json).
 
 use js_sys::{Object, Reflect};
 use serde::de::DeserializeOwned;

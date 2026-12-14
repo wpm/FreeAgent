@@ -199,9 +199,8 @@ pub mod os {
 
     use super::{KeyName, Keychain, Store};
 
-    /// The service every key's entry is stored under: Free Agent's own
-    /// identifier, shared by every app (each app's identifier, in its
-    /// `tauri.conf.json`, extends it), so a key set once serves them all.
+    /// The service every key's entry is stored under: the app's
+    /// identifier, as in `gui/tauri.conf.json`.
     pub const SERVICE: &str = "io.github.wpm.free-agent";
 
     /// The OS credential store.

@@ -1,4 +1,4 @@
-//! The front end of the Adder desktop app: a chatroom that shows every
+//! The front end of the Free Agent desktop app: a chatroom that shows every
 //! message the actors send.
 //!
 //! Load a configuration (the same YAML file the command line program reads),
@@ -147,7 +147,7 @@ fn App() -> impl IntoView {
         });
     } else {
         load_error.set(Some(
-            "Adder runs its actors in the desktop app: start it with `cargo tauri dev` in apps/adder/."
+            "Free Agent runs its actors in the desktop app: start it with `cargo tauri dev` in gui/."
                 .into(),
         ));
     }
