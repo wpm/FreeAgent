@@ -233,7 +233,9 @@ async fn main() -> anyhow::Result<()> {
                 eprintln!("paste the key for {name}, then press Enter:");
                 let mut line = String::new();
                 std::io::stdin().lock().read_line(&mut line)?;
-                let key = SecretString::from(line.trim().to_string());
+                let key = SecretString::from(line.trim());
+                // The line read is a plain copy of the key: wipe it.
+                secrecy::zeroize::Zeroize::zeroize(&mut line);
                 os::keychain().store(&name, &key)?;
             }
             KeyAction::Remove { name } => os::keychain().remove(&name)?,
