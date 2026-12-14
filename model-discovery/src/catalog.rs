@@ -211,6 +211,11 @@ const PING_TIMEOUT: Duration = Duration::from_secs(120);
 
 impl<K: Keys + Clone + 'static> Http<K> {
     /// Fetch with `keys`.
+    ///
+    /// # Panics
+    ///
+    /// If the TLS backend cannot start, which a build of this crate
+    /// does not allow.
     pub fn new(keys: K) -> Self {
         Self {
             client: reqwest::Client::builder()
@@ -471,6 +476,11 @@ impl Catalog {
     /// is each run's own.
     ///
     /// [`Storage`]: crate::Storage
+    ///
+    /// # Panics
+    ///
+    /// If another thread panicked inside the catalog, which nothing in it
+    /// does.
     pub fn snapshot(&self) -> Snapshot {
         let listings = self.0.listings.lock().expect("no panic holds the lock");
         let mut lists: Vec<Saved> = listings

@@ -1,3 +1,6 @@
+//! Runs of the environment with small actors: delivery, thoughts, timers,
+//! stopping and the log.
+
 use std::cell::RefCell;
 use std::future::pending;
 use std::io::Write;

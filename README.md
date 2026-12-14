@@ -137,3 +137,7 @@ One JSON object per line, each with `time`, `run` (a UUID per run) and `event`:
 ## License
 
 MIT or Apache-2.0, at your option.
+
+## Conventions
+
+Documentation standards (enforced by lints and CI) and how times and durations are written are in [docs/conventions.md](docs/conventions.md).

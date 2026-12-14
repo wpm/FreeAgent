@@ -66,8 +66,6 @@
 //! - `cli`: the `model-discovery` command line program, which lists,
 //!   checks, pings and chooses models from a terminal.
 
-#![warn(missing_docs)]
-
 mod catalog;
 mod discovery;
 mod endpoint;

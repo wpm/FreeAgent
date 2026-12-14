@@ -25,7 +25,9 @@ fn main() {
 /// The configuration the app runs, and the file it came from.
 #[derive(Clone, Deserialize)]
 pub struct Loaded {
+    /// The configuration file's path, as the desktop app gives it.
     pub file: String,
+    /// The configuration.
     pub config: Config,
 }
 
