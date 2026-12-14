@@ -291,3 +291,20 @@ fn a_failure_says_what_kind_of_trouble_the_endpoint_is_in() {
         assert_eq!(error.health(), health, "{error}");
     }
 }
+
+#[tokio::test]
+async fn a_model_the_list_lacks_is_a_warning_with_the_list_s_age() {
+    use free_agent_models::Vetting;
+    let fetch = Gated::new(&["a"]);
+    let catalog = Catalog::new(fetch.clone(), DAY);
+    assert_eq!(catalog.listing(&endpoint()).vet("a"), Vetting::Unknown);
+    fetch.release(1);
+    let listing = catalog.refresh(&endpoint()).await;
+    assert_eq!(listing.vet("a"), Vetting::Listed);
+    assert_eq!(
+        listing.vet("gone"),
+        Vetting::NotListed {
+            fetched_at: listing.fetched_at.unwrap()
+        }
+    );
+}

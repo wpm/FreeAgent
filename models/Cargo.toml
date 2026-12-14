@@ -10,7 +10,7 @@ publish = false
 [features]
 default = ["cli", "os-keychain"]
 # The `free-agent-models` command line program.
-cli = ["dep:clap", "dep:dirs", "os-keychain", "tokio/rt", "tokio/macros"]
+cli = ["dep:clap", "os-keychain", "tokio/rt", "tokio/macros"]
 # Keys in the OS credential store: the macOS Keychain, the Windows
 # Credential Manager or the Linux Secret Service. Without it, keys come
 # from the environment alone.
@@ -24,7 +24,7 @@ required-features = ["cli"]
 [dependencies]
 anyhow = "1"
 clap = { version = "4", features = ["derive"], optional = true }
-dirs = { version = "6", optional = true }
+dirs = "6"
 futures = "0.3"
 humantime = "2"
 # Pure-Rust Secret Service (zbus), so Linux needs no libdbus to build.

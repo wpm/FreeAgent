@@ -20,14 +20,20 @@
 //! - [`Settings`]: the registry's user part and the recent selections,
 //!   in one YAML file.
 //! - [`secret`]: API keys, in the OS keychain or the environment.
+//! - [`paths`]: where the settings and the catalog live, the same for the
+//!   CLI and the desktop app.
+//!
+//! Generation settings, such as temperature and `max_tokens`, are not
+//! here: they are how an agent asks, so they belong in its configuration.
 
 mod catalog;
 mod endpoint;
+pub mod paths;
 mod registry;
 pub mod secret;
 mod settings;
 
-pub use catalog::{Catalog, Check, Fetch, FetchError, Health, Http, Listing};
+pub use catalog::{Catalog, Check, Fetch, FetchError, Health, Http, Listing, Vetting};
 pub use endpoint::{Endpoint, ModelInfo, ModelSpec};
 pub use registry::{Entry, Origin, Registry, builtin};
 pub use settings::{Recent, Settings};

@@ -44,6 +44,17 @@ pub struct Check {
     pub outcome: Result<(), FetchError>,
 }
 
+/// Whether an endpoint lists a model, by [`Listing::vet`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Vetting {
+    /// It does.
+    Listed,
+    /// It did not, in the list fetched at `fetched_at`: warn.
+    NotListed { fetched_at: SystemTime },
+    /// No list has been fetched, so there is no knowing.
+    Unknown,
+}
+
 /// How an endpoint is doing, for a picker to show beside it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Health {
@@ -81,6 +92,17 @@ impl Listing {
     /// The model named `id`, if the list has it.
     pub fn model(&self, id: &str) -> Option<&ModelInfo> {
         self.models.iter().find(|model| model.id == id)
+    }
+
+    /// What the list says about the model `id`, which a configuration
+    /// names: a model it does not list is a warning, never an error, as
+    /// the list may be stale or the provider may hide some models.
+    pub fn vet(&self, id: &str) -> Vetting {
+        match self.fetched_at {
+            None => Vetting::Unknown,
+            Some(_) if self.model(id).is_some() => Vetting::Listed,
+            Some(fetched_at) => Vetting::NotListed { fetched_at },
+        }
     }
 
     /// How the endpoint is doing, by its last fetch.

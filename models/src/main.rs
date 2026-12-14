@@ -9,7 +9,9 @@ use std::time::SystemTime;
 use anyhow::{Context as _, bail};
 use clap::{Parser, Subcommand};
 use free_agent_models::secret::{KeyName, os};
-use free_agent_models::{Catalog, Endpoint, Health, Http, Listing, ModelSpec, Origin, Settings};
+use free_agent_models::{
+    Catalog, Endpoint, Health, Http, Listing, ModelSpec, Origin, Settings, paths,
+};
 use secrecy::SecretString;
 
 #[derive(Parser)]
@@ -84,11 +86,11 @@ async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
     let settings_path = match cli.settings {
         Some(path) => path,
-        None => folder(dirs::config_dir())?.join("models.yaml"),
+        None => paths::settings().context(NO_FOLDER)?,
     };
     let cache_path = match cli.cache {
         Some(path) => path,
-        None => folder(dirs::cache_dir())?.join("catalog.json"),
+        None => paths::catalog().context(NO_FOLDER)?,
     };
     let mut settings = Settings::load(&settings_path)?;
     let catalog = Catalog::new(Http::new(os::keychain()), Catalog::DEFAULT_TTL);
@@ -240,12 +242,7 @@ async fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Free Agent's folder in `base`.
-fn folder(base: Option<PathBuf>) -> anyhow::Result<PathBuf> {
-    Ok(base
-        .context("this platform has no settings folder: pass --settings and --cache")?
-        .join("free-agent"))
-}
+const NO_FOLDER: &str = "this platform has no settings folder: pass --settings and --cache";
 
 /// Print `listing`'s models, one per line, with their age.
 fn print_listing(listing: &Listing, details: bool) {

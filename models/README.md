@@ -35,6 +35,9 @@ flowchart LR
 
 - **Built-in endpoints** are in `src/builtin.yaml`. The user's changes are saved as an overlay (added or changed endpoints, and the names of removed built-in ones), so an upgrade reaches every endpoint the user has not touched, and a removal sticks.
 - **The catalog** never blocks: `listing` answers from cache, `refresh` is a `Send` future to run on any task or thread, and two refreshes of one endpoint make one fetch. It is saved to disk, so a run starts with the last lists and refreshes the stale ones (`refresh_stale`) in the background. Each list carries its endpoint and fetch time once.
+- **A model the list lacks**: `Listing::vet(model)` gives `Listed`, `NotListed { fetched_at }` (warn, don't fail: the list may be stale) or `Unknown`.
+- **Where state lives**: `paths::settings()` (`<config dir>/free-agent/models.yaml`) and `paths::catalog()` (`<cache dir>/free-agent/catalog.json`), the same for the CLI and the desktop app.
+- **Not here**: generation settings such as temperature and `max_tokens` belong in the agent's configuration, not in `ModelSpec`.
 - **Health**: each fetch is a check (`Healthy`, `AuthFailed`, `Unreachable`, `Broken`, with its time). A failed fetch keeps the last good list. `Http::ping` asks a model for one token, on demand only.
 
 ## Try it
