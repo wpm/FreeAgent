@@ -150,13 +150,17 @@ fn App() -> impl IntoView {
                         });
                     }
                 }
-                Event::Send { message, .. } => transcript.update(|all| {
-                    all.push(leptos_rich_chat::Message::new(
-                        message.id.clone(),
-                        message.from.clone(),
-                        message.to_string(),
-                    ))
-                }),
+                Event::Send { message, .. } => {
+                    if let Some(text) = layout::balloon_text(&message) {
+                        transcript.update(|all| {
+                            all.push(leptos_rich_chat::Message::new(
+                                message.id.clone(),
+                                message.from.clone(),
+                                text,
+                            ))
+                        });
+                    }
+                }
                 Event::Stop { by } => notice(match by {
                     Some(actor) => format!("*{actor} stopped the episode.*"),
                     None => "*The episode was stopped.*".to_string(),

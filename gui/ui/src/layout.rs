@@ -16,7 +16,7 @@
 
 use std::collections::BTreeMap;
 
-use free_agent_types::{Config, Event};
+use free_agent_types::{Config, Event, Message};
 use serde_json::Value;
 
 /// A side of the transcript.
@@ -80,6 +80,28 @@ pub fn placements(config: &Config) -> BTreeMap<String, Placement> {
         placed.insert(name.clone(), Placement { side, color });
     }
     placed
+}
+
+/// What a message's balloon says, or `None` for a thought, which is not
+/// an act in the world and is not shown. The balloon already names the
+/// speaker, so a broadcast shows its text alone; a message to particular
+/// actors starts with whom it is to: `→ adder: [2,3]`. A string payload
+/// is its text; any other payload is compact JSON.
+pub fn balloon_text(message: &Message) -> Option<String> {
+    if message.is_thought() {
+        return None;
+    }
+    let text = match &message.payload {
+        Value::String(text) => text.clone(),
+        other => other.to_string(),
+    };
+    Some(match &message.to {
+        None => text,
+        Some(names) => {
+            let names: Vec<&str> = names.iter().map(String::as_str).collect();
+            format!("→ {}: {text}", names.join(", "))
+        }
+    })
 }
 
 /// The change in the game an event announces: a `log` event whose data
@@ -172,5 +194,27 @@ actors:
         assert_eq!(announcement(&log(json!({ "tool_call": {} }))), None);
         assert_eq!(announcement(&log(json!("announce"))), None);
         assert_eq!(announcement(&Event::Start), None);
+    }
+
+    #[test]
+    fn a_balloon_shows_the_text_without_the_sender_and_no_thoughts() {
+        let message = |from: &str, to: Option<&[&str]>, payload| Message {
+            id: format!("{from}/1"),
+            from: from.into(),
+            to: to.map(|to| to.iter().map(|n| (*n).to_owned()).collect()),
+            payload,
+        };
+        assert_eq!(
+            balloon_text(&message("host", None, json!("Question 1: No."))).as_deref(),
+            Some("Question 1: No.")
+        );
+        assert_eq!(
+            balloon_text(&message("asker", Some(&["adder"]), json!([2, 3]))).as_deref(),
+            Some("→ adder: [2,3]")
+        );
+        assert_eq!(
+            balloon_text(&message("host", Some(&["host"]), json!("start"))),
+            None
+        );
     }
 }
