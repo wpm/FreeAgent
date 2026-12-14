@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::io::Write;
 
-use anyhow::bail;
+use anyhow::{Context as _, bail};
 use futures::StreamExt;
 use futures::stream::{FuturesUnordered, SelectAll};
 use serde_json::Value;
@@ -12,8 +12,8 @@ use tokio_util::time::DelayQueue;
 use uuid::Uuid;
 
 use crate::agent::{Mailbox, RunServices, Timer};
-use crate::log::{Event, Logger};
-use crate::{Agent, Context, Message};
+use crate::log::Logger;
+use crate::{Agent, Config, Context, Event, Message, scenarios};
 
 struct Entry {
     name: String,
@@ -40,6 +40,18 @@ impl Environment {
             entries: Vec::new(),
             logger,
         }
+    }
+
+    /// An environment holding the agents `config` describes, each built
+    /// by [`scenarios::build`] from its kind, ready to start.
+    pub fn from_config(config: &Config, log: impl Write + 'static) -> anyhow::Result<Self> {
+        let mut env = Environment::new(log);
+        for (name, agent) in &config.agents {
+            let built = scenarios::build(&agent.kind)
+                .with_context(|| format!("building agent {name:?}"))?;
+            env.add(name.clone(), built, agent.thoughts.clone())?;
+        }
+        Ok(env)
     }
 
     /// Calls `observer` with every event of the run as it happens, the
