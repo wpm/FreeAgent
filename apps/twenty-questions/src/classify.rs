@@ -319,19 +319,26 @@ impl Tool for Classify {
             self.game.borrow_mut().secret = Some(tidy(&answer));
         }
         let secret = self.game.borrow().secret.clone().unwrap_or_default();
-        tc.log(json!({ "secret": secret, "source": if from_config { "config" } else { "model" } }));
-        tc.think_after(self.settings.time_limit, TIME_UP)?;
         let limit = self.settings.questions;
         let minutes = humantime::format_duration(self.settings.time_limit);
-        self.say(
-            tc,
-            &format!(
+        // Logged before the host says anything, so a front end shows the
+        // object first.
+        tc.log(json!({
+            "secret": secret,
+            "source": if from_config { "config" } else { "model" },
+            "announce": format!("The object is {secret}. The game begins: {limit} questions, {minutes}"),
+            "questions_allowed": limit,
+            "time_limit_ms": u64::try_from(self.settings.time_limit.as_millis()).unwrap_or(u64::MAX),
+        }));
+        tc.think_after(self.settings.time_limit, TIME_UP)?;
+        tc.context().send(
+            None,
+            format!(
                 "I'm thinking of an object. You have {limit} questions and {minutes} to find it. \
                  Put yes-or-no questions to me, the host; a guess counts as a question."
             ),
-            format!("The game begins: {limit} questions, {minutes}"),
-            json!({ "questions_allowed": limit, "time_limit_ms": u64::try_from(self.settings.time_limit.as_millis()).unwrap_or(u64::MAX) }),
-        )
+        )?;
+        Ok(())
     }
 
     fn heard(&self, message: &Message, _: &ToolContext<'_>) {

@@ -284,7 +284,7 @@ async fn the_players_win_by_naming_the_object() {
     assert_eq!(
         game.announcements(),
         [
-            "The game begins: 20 questions, 15m",
+            "The object is a teapot. The game begins: 20 questions, 15m",
             "bob used question 1 (question); 19 left",
             "alice found it with question 2: a teapot",
         ]
