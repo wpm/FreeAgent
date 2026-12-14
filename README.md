@@ -39,7 +39,8 @@ Each app's desktop app is a [Tauri](https://tauri.app) window holding a [Leptos]
 
 ```sh
 rustup target add wasm32-unknown-unknown
-cargo install trunk tauri-cli
+cargo install --locked trunk
+cargo install --locked tauri-cli --version "^2"   # --locked: unpinned deps break the build
 cd apps/adder
 cargo tauri dev
 cargo tauri build   # a packaged app, in target/release/bundle
