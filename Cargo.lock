@@ -1475,54 +1475,8 @@ dependencies = [
  "anyhow",
  "async-trait",
  "clap",
- "free-agent-types",
- "futures",
- "humantime",
- "serde",
- "serde_json",
- "tokio",
- "tokio-stream",
- "tokio-util",
- "uuid",
-]
-
-[[package]]
-name = "free-agent-app"
-version = "0.0.0"
-dependencies = [
- "console_error_panic_hook",
- "free-agent-types",
- "js-sys",
- "leptos",
- "leptos-rich-chat",
- "serde",
- "serde-wasm-bindgen",
- "wasm-bindgen",
- "wasm-bindgen-futures",
-]
-
-[[package]]
-name = "free-agent-desktop"
-version = "0.0.0"
-dependencies = [
- "anyhow",
- "free-agent",
- "humantime",
- "serde",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tempfile",
- "tokio",
-]
-
-[[package]]
-name = "free-agent-models"
-version = "0.0.0"
-dependencies = [
- "anyhow",
- "clap",
  "dirs 6.0.0",
+ "free-agent-types",
  "futures",
  "humantime",
  "keyring",
@@ -1534,6 +1488,42 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-stream",
+ "tokio-util",
+ "uuid",
+]
+
+[[package]]
+name = "free-agent-adder"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "clap",
+ "free-agent",
+ "humantime",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "free-agent-adder-ui"
+version = "0.0.0"
+dependencies = [
+ "console_error_panic_hook",
+ "free-agent-types",
+ "js-sys",
+ "leptos",
+ "leptos-rich-chat",
+ "serde",
+ "serde-wasm-bindgen",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
 ]
 
 [[package]]

@@ -4,22 +4,43 @@ Self-directed actors that talk by sending asynchronous messages.
 
 This is a ground-up rewrite. The previous code (the actor library and the Social Deduction app) is in the git history before this commit.
 
+## Layout
+
+```mermaid
+flowchart TB
+  subgraph adder["apps/adder: free-agent-adder"]
+    AL["lib: its kinds of actor"]
+    CLI["bin adder (CLI)"]
+    DT["bin adder-desktop (Tauri back end, feature desktop)"]
+  end
+  UI["apps/adder/ui: free-agent-adder-ui (Leptos, wasm32)"]
+  CORE["core: free-agent (actors, environment, log, models)"]
+  TYPES["types: free-agent-types (Message, Event, Config)"]
+  CLI & DT --> AL --> CORE --> TYPES
+  UI --> TYPES
+  DT -. hosts .-> UI
+```
+
+- **`core/`** is the library, `free-agent`: actors, the environment that runs them, the JSONL log, and choosing an LLM (the `models` module).
+- **`types/`** is `free-agent-types`, the data the core shares with front ends. It builds for wasm32; the core is native only and re-exports it.
+- **`apps/<app>/`** is one app, its own crate: its kinds of actor, its own CLI, and its own Tauri back end behind the `desktop` feature, so a CLI-only build skips Tauri. Its configuration files live beside it. **`apps/<app>/ui/`** is its Leptos front end, depending only on `types` and [leptos-rich-chat](https://crates.io/crates/leptos-rich-chat). Apps share no CLI or GUI code yet; that may be factored out once there are more of them.
+
 ## Try it
 
 ```sh
-cargo run -- run examples/arithmetic.yaml
+cargo run -p free-agent-adder --bin adder -- run apps/adder/adder.yaml
 ```
 
 The actor `asker` starts with one thought: ask `adder` for the sum of `[2, 3]`. It sends `[2, 3]`, `adder` answers `5`, and `asker` stops the run. The JSONL log goes to standard output, or to a file with `--log run.jsonl`.
 
 ### On the desktop
 
-The desktop app is a [Tauri](https://tauri.app) window holding a [Leptos](https://leptos.dev) chatroom, drawn with [leptos-rich-chat](https://crates.io/crates/leptos-rich-chat), that shows every message the actors send, as `Message`'s `Display` writes it.
+Each app's desktop app is a [Tauri](https://tauri.app) window holding a [Leptos](https://leptos.dev) chatroom, drawn with [leptos-rich-chat](https://crates.io/crates/leptos-rich-chat), that shows every message the actors send, as `Message`'s `Display` writes it.
 
 ```sh
 rustup target add wasm32-unknown-unknown
 cargo install trunk tauri-cli
-cd desktop
+cd apps/adder
 cargo tauri dev
 cargo tauri build   # a packaged app, in target/release/bundle
 ```
@@ -30,10 +51,10 @@ Load a configuration (the same YAML file as above), or pass its path to the app 
 
 ```mermaid
 flowchart LR
-  subgraph window["webview: app (Leptos, wasm32)"]
+  subgraph window["webview: ui (Leptos, wasm32)"]
     UI["chatroom"]
   end
-  subgraph native["desktop (Tauri, native)"]
+  subgraph native["adder-desktop (Tauri, native)"]
     C["commands: open_config, run, stop"]
     T["episode thread: Environment"]
   end
@@ -43,14 +64,12 @@ flowchart LR
   T --> LOG[("JSONL log")]
 ```
 
-The front end shares only data with the actors' side: `Message`, `Event` and `Config` live in the small `types` crate (`free-agent-types`), which builds for wasm32 and which the library re-exports. The library itself is native only.
-
 ### Choosing a model
 
-The `models` crate is the part of a model picker below the UI: OpenAI-compatible endpoints (a built-in set plus your own), each one's model list (cached, refreshed in the background, with health), and remembered choices. See [models/README.md](models/README.md).
+The core's `models` module is the part of a model picker below the UI: OpenAI-compatible endpoints (a built-in set plus your own), each one's model list (cached, refreshed in the background, with health), and remembered choices. See [docs/models.md](docs/models.md).
 
 ```sh
-cargo run -p free-agent-models -- check
+cargo run -p free-agent --bin free-agent-models -- check
 ```
 
 ## Model
@@ -87,7 +106,7 @@ flowchart LR
 ```yaml
 actors:
   asker:
-    kind: asker              # a kind of actor written in Rust
+    kind: asker              # a kind of actor the app writes in Rust
     thoughts:                # inception: its first thoughts
       - { to: adder, numbers: [2, 3] }
   adder:

@@ -124,5 +124,5 @@ Network Trash Folder
 Temporary Items
 .apdisk
 
-/app/dist
-/desktop/gen
+/apps/*/ui/dist
+/apps/*/gen
