@@ -1,0 +1,42 @@
+[package]
+name = "free-agent-models"
+version = "0.0.0"
+edition = "2024"
+description = "Choosing an LLM for an agent: endpoints, their model catalogs, and remembered selections"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/wpm/FreeAgent"
+publish = false
+
+[features]
+default = ["cli", "os-keychain"]
+# The `free-agent-models` command line program.
+cli = ["dep:clap", "dep:dirs", "os-keychain", "tokio/rt", "tokio/macros"]
+# Keys in the OS credential store: the macOS Keychain, the Windows
+# Credential Manager or the Linux Secret Service. Without it, keys come
+# from the environment alone.
+os-keychain = ["dep:keyring"]
+
+[[bin]]
+name = "free-agent-models"
+path = "src/main.rs"
+required-features = ["cli"]
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"], optional = true }
+dirs = { version = "6", optional = true }
+futures = "0.3"
+humantime = "2"
+# Pure-Rust Secret Service (zbus), so Linux needs no libdbus to build.
+keyring = { version = "3", optional = true, features = ["apple-native", "windows-native", "async-secret-service", "tokio", "crypto-rust"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+secrecy = "0.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml_ng = "0.10"
+thiserror = "2"
+tokio = { version = "1", features = ["sync"] }
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["rt", "macros"] }
