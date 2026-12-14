@@ -82,6 +82,16 @@ MODEL_DISCOVERY_APP=free-agent MODEL_DISCOVERY_KEYCHAIN_SERVICE=io.github.wpm.fr
   cargo run -p model-discovery --features cli -- check
 ```
 
+### Keychain prompts on macOS
+
+API keys live in the macOS Keychain, under the service `io.github.wpm.free-agent`. A run reads each key at most once. The Keychain trusts an app by its code signature, but every cargo build gets a new ad-hoc signature, so "Always Allow" would last only until the next rebuild. Run this once per Mac:
+
+```sh
+scripts/macos/dev-signing-setup.sh
+```
+
+It makes a self-signed "Free Agent Dev" code-signing certificate. From then on `cargo run`, `cargo test` and `cargo tauri dev` sign each binary with it before running it (the runner in `.cargo/config.toml`), all under one identifier. One "Always Allow" then covers every Free Agent binary across rebuilds.
+
 ## Model
 
 A run has one **environment** and many **actors**. A referee, when a game needs one, is just an actor.

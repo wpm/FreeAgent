@@ -29,7 +29,15 @@ pub fn storage() -> Option<Files> {
 }
 
 /// Free Agent's API keys: the OS keychain, then the environment.
+///
+/// Every call shares one [`Os`] store for the whole process, so each key
+/// is read from the OS keychain at most once per run however many actors,
+/// catalog refreshes and model checks need it. On macOS that is at most
+/// one password prompt per key per run.
 #[cfg(feature = "os-keychain")]
 pub fn keychain() -> Keychain<Os> {
-    os::keychain(KEYCHAIN_SERVICE)
+    static KEYCHAIN: std::sync::OnceLock<Keychain<Os>> = std::sync::OnceLock::new();
+    KEYCHAIN
+        .get_or_init(|| os::keychain(KEYCHAIN_SERVICE))
+        .clone()
 }

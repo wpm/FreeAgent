@@ -191,17 +191,40 @@ fn present(key: &SecretString) -> bool {
 /// Manager or the Linux Secret Service, through `keyring`. Each key is an
 /// entry whose service is the application's (see [`os::Os::new`]) and
 /// whose account is the key's name.
+///
+/// An [`os::Os`] asks the OS for each key at most once: the macOS Keychain
+/// may ask the user for their password on every read, so a key that has
+/// been read, written or removed is remembered, in memory only, by that
+/// `Os` and its clones. A key changed by another process is seen by a new
+/// `Os`.
 #[cfg(feature = "os-keychain")]
 pub mod os {
+    use std::collections::HashMap;
+    use std::fmt;
+    use std::sync::{Arc, Mutex};
+
     use keyring::Entry;
     use secrecy::{ExposeSecret, SecretString};
 
     use super::{KeyName, Keychain, Store};
 
-    /// The OS credential store, holding one application's keys.
-    #[derive(Debug, Clone, PartialEq, Eq)]
+    /// The OS credential store, holding one application's keys. Clones
+    /// share the keys already read.
+    #[derive(Clone)]
     pub struct Os {
         service: String,
+        /// Each key asked for so far: `None` when the store has none.
+        /// Shared by clones, so that a key is asked for once however many
+        /// of them read it.
+        known: Arc<Mutex<HashMap<KeyName, Option<SecretString>>>>,
+    }
+
+    impl fmt::Debug for Os {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.debug_struct("Os")
+                .field("service", &self.service)
+                .finish_non_exhaustive()
+        }
     }
 
     impl Os {
@@ -211,7 +234,16 @@ pub mod os {
         pub fn new(service: impl Into<String>) -> Self {
             Self {
                 service: service.into(),
+                known: Arc::default(),
             }
+        }
+
+        /// Remember that the store holds `key` under `name`.
+        fn remember(&self, name: &KeyName, key: Option<SecretString>) {
+            self.known
+                .lock()
+                .expect("the known keys are never left half-written")
+                .insert(name.clone(), key);
         }
 
         /// The service every key's entry is stored under.
@@ -257,12 +289,25 @@ pub mod os {
     }
 
     impl Store for Os {
+        /// The key remembered for `name`, or else the OS's, asked for
+        /// once. A failed read is not remembered, so it is asked again.
         fn read(&self, name: &KeyName) -> anyhow::Result<Option<SecretString>> {
-            apart(|| match self.entry(name)?.get_password() {
+            // Held across the OS call, so that readers of the same key wait
+            // for one answer rather than each ask (and each prompt).
+            let mut known = self
+                .known
+                .lock()
+                .expect("the known keys are never left half-written");
+            if let Some(key) = known.get(name) {
+                return Ok(key.clone());
+            }
+            let key = apart(|| match self.entry(name)?.get_password() {
                 Ok(key) => Ok(Some(SecretString::from(key))),
                 Err(keyring::Error::NoEntry) => Ok(None),
                 Err(error) => Err(failed(error)),
-            })
+            })?;
+            known.insert(name.clone(), key.clone());
+            Ok(key)
         }
 
         fn write(&self, name: &KeyName, key: &SecretString) -> anyhow::Result<()> {
@@ -270,14 +315,41 @@ pub mod os {
                 self.entry(name)?
                     .set_password(key.expose_secret())
                     .map_err(failed)
-            })
+            })?;
+            self.remember(name, Some(key.clone()));
+            Ok(())
         }
 
         fn delete(&self, name: &KeyName) -> anyhow::Result<()> {
             apart(|| match self.entry(name)?.delete_credential() {
                 Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
                 Err(error) => Err(failed(error)),
-            })
+            })?;
+            self.remember(name, None);
+            Ok(())
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use secrecy::{ExposeSecret, SecretString};
+
+        use super::Os;
+        use crate::secret::{KeyName, Store};
+
+        /// A key one clone knows is read by another without asking the OS,
+        /// which in CI has no store to ask.
+        #[test]
+        fn clones_share_the_keys_already_read() {
+            let os = Os::new("model-discovery-test");
+            let name = "MODEL_DISCOVERY_TEST_SHARED_KEY"
+                .parse::<KeyName>()
+                .unwrap();
+            os.remember(&name, Some(SecretString::from("sk-shared")));
+            let key = os.clone().read(&name).unwrap().unwrap();
+            assert_eq!(key.expose_secret(), "sk-shared");
+            os.remember(&name, None);
+            assert!(os.clone().read(&name).unwrap().is_none());
         }
     }
 }
