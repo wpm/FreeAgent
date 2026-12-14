@@ -226,7 +226,13 @@ sequenceDiagram
 ## Running it
 
 - **Headless:** `cargo run -p twenty-questions -- game.yaml --log game.jsonl`. The log is the only output; `--log -` writes it to standard output. Ctrl-C stops the run cleanly.
-- **GUI:** the desktop app links `twenty-questions`, opens the same YAML, and shows the transcript as today (agents alternate sides, fixed colors). Additions: a counter "Question 7 of 20" fed by the host's classification events, and **Properties → Configuration** gains a model picker (from `free-agent-models`) and a temperature field per agent, plus the shared default. Edits apply to the next run; a **Save** writes them back to the YAML.
+- **GUI:** the desktop app links `twenty-questions` and opens the same YAML. Layout (Bill, 2026-12-14):
+  - **Colors by role:** every player is one color, the host another. Since players share a color, each balloon shows the speaker's name.
+  - **Sides:** the host is always on the right. Players are spread evenly over left and right (alternating in name order), so with three players two are on the left and one sits on the right under the host's side, told apart by color.
+  - **Game-state balloons:** a centered balloon in a neutral color marks each change in the game: a question used (`Question 7: No. 13 left`), a guess made, the game won, lost or out of time. These come from the `classify` tool's log events, not from parsing the host's text.
+  - **Properties → Configuration** gains a model picker (from `free-agent-models`) and a temperature field per agent, plus the shared default. Edits apply to the next run; a **Save** writes them back to the YAML.
+
+  To keep the GUI free of 20 Questions code, the layout is generic: an agent's config may carry `display: { color: host, side: right }` (agents with the same `color` key share a color; `side` absent means "spread evenly"), and a `log` event whose data has an `announce` field is drawn as a centered balloon. The 20 Questions example config sets `display` on each agent; `classify` writes `announce`.
 
 ## Measuring the prompts
 
