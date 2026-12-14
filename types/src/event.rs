@@ -10,26 +10,26 @@ use crate::Message;
 pub enum Event {
     /// The program started the environment.
     Start,
-    /// An agent sent a message (to a peer, or to itself as a thought).
+    /// An actor sent a message (to a peer, or to itself as a thought).
     Send { message: Message },
-    /// An agent set a timer: `payload` will become one of its thoughts
+    /// An actor set a timer: `payload` will become one of its thoughts
     /// after `delay_ms` milliseconds, unless the run stops first.
     Timer {
-        agent: String,
+        actor: String,
         delay_ms: u64,
         payload: Value,
     },
     /// The environment handed a message to its recipient's handler.
-    Deliver { agent: String, id: String },
-    /// An agent's own annotation.
-    Log { agent: String, data: Value },
+    Deliver { actor: String, id: String },
+    /// An actor's own annotation.
+    Log { actor: String, data: Value },
     /// A handler failed; the run stops with this error.
     Error {
-        agent: String,
+        actor: String,
         id: String,
         error: String,
     },
-    /// The run stopped, by an agent or (`by` absent) from outside.
+    /// The run stopped, by an actor or (`by` absent) from outside.
     Stop {
         #[serde(skip_serializing_if = "Option::is_none")]
         by: Option<String>,

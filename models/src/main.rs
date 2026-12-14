@@ -1,6 +1,6 @@
-//! `free-agent-models`: pick an LLM for an agent from the command line,
+//! `free-agent-models`: pick an LLM for an actor from the command line,
 //! proving the crate end to end. It prints a `ModelSpec` as YAML, ready to
-//! paste into an agent's configuration.
+//! paste into an actor's configuration.
 
 use std::io::BufRead;
 use std::path::PathBuf;
@@ -15,7 +15,7 @@ use free_agent_models::{
 use secrecy::SecretString;
 
 #[derive(Parser)]
-#[command(version, about = "Choose an LLM for a Free Agent agent")]
+#[command(version, about = "Choose an LLM for a Free Agent actor")]
 struct Cli {
     /// The settings file: your endpoints and recent choices.
     #[arg(long, global = true)]

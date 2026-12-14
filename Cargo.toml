@@ -2,14 +2,14 @@
 name = "free-agent"
 version = "0.0.0"
 edition = "2024"
-description = "Self-directed agents that talk by sending asynchronous messages"
+description = "Self-directed actors that talk by sending asynchronous messages"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/wpm/FreeAgent"
 
 [workspace]
 # The library and CLI are this package; `types` is the data it shares with
 # `app`, the Leptos front end, which `desktop`, the Tauri app, hosts while
-# running the agents natively; `models` is choosing an LLM for an agent
+# running the actors natively; `models` is choosing an LLM for an actor
 # (endpoints, catalogs, selections).
 members = [".", "types", "app", "desktop", "models"]
 

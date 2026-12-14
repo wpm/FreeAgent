@@ -1,5 +1,5 @@
 # The asker starts with one thought: ask the adder for the sum of 2 and 3.
-agents:
+actors:
   asker:
     kind: asker
     thoughts:

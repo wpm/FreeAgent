@@ -5,7 +5,7 @@ use anyhow::Context as _;
 use async_trait::async_trait;
 use serde::Deserialize;
 
-use crate::{Agent, Context, Message};
+use crate::{Actor, Context, Message};
 
 /// Acts on a thought `{to, numbers}` by sending `numbers` to `to`. Stops the
 /// run on the first answer.
@@ -18,7 +18,7 @@ struct Ask {
 }
 
 #[async_trait(?Send)]
-impl Agent for Asker {
+impl Actor for Asker {
     async fn handle(&self, message: Message, ctx: &Context) -> anyhow::Result<()> {
         if message.is_thought() {
             let Ask { to, numbers } = serde_json::from_value(message.payload)?;
@@ -35,7 +35,7 @@ impl Agent for Asker {
 pub struct Adder;
 
 #[async_trait(?Send)]
-impl Agent for Adder {
+impl Actor for Adder {
     async fn handle(&self, message: Message, ctx: &Context) -> anyhow::Result<()> {
         let numbers: Vec<i64> =
             serde_json::from_value(message.payload).context("expected a list of whole numbers")?;

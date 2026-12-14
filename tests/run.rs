@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use free_agent::{Agent, Config, Context, Environment, Message};
+use free_agent::{Actor, Config, Context, Environment, Message};
 use serde_json::{Value, json};
 use tokio::sync::{Barrier, oneshot};
 
@@ -75,7 +75,7 @@ async fn arithmetic_asks_answers_and_stops() {
 struct Pair(Barrier);
 
 #[async_trait(?Send)]
-impl Agent for Pair {
+impl Actor for Pair {
     async fn handle(&self, _: Message, ctx: &Context) -> anyhow::Result<()> {
         if self.0.wait().await.is_leader() {
             ctx.stop();
@@ -87,7 +87,7 @@ impl Agent for Pair {
 // With the clock paused, the timeout cannot race the handlers: time moves
 // only once every task is stuck, so it fires if and only if they deadlock.
 #[tokio::test(start_paused = true)]
-async fn one_agent_handles_several_messages_at_once() {
+async fn one_actor_handles_several_messages_at_once() {
     let mut env = Environment::new(Buffer::default());
     env.add(
         "pair",
@@ -108,7 +108,7 @@ struct Ruminator {
 }
 
 #[async_trait(?Send)]
-impl Agent for Ruminator {
+impl Actor for Ruminator {
     async fn handle(&self, message: Message, ctx: &Context) -> anyhow::Result<()> {
         let n = message.payload.as_u64().unwrap();
         if n == 10 {
@@ -151,7 +151,7 @@ async fn stop_from_outside_ends_the_run_cleanly() {
 struct Faulty;
 
 #[async_trait(?Send)]
-impl Agent for Faulty {
+impl Actor for Faulty {
     async fn handle(&self, _: Message, ctx: &Context) -> anyhow::Result<()> {
         ctx.send("nobody", "hello")
     }
@@ -164,7 +164,7 @@ async fn a_failing_handler_stops_the_run_with_its_error() {
     env.add("faulty", Box::new(Faulty), vec![json!(null)])
         .unwrap();
     let error = env.start(pending()).await.unwrap_err();
-    assert!(format!("{error:#}").contains("unknown agent \"nobody\""));
+    assert!(format!("{error:#}").contains("unknown actor \"nobody\""));
     assert_eq!(
         events(&log.lines()),
         ["start", "send", "deliver", "error", "stop"]
@@ -173,9 +173,9 @@ async fn a_failing_handler_stops_the_run_with_its_error() {
 
 #[test]
 fn unknown_kinds_and_fields_are_refused() {
-    let bad_kind = Config::from_yaml("agents: { a: { kind: nope } }").unwrap();
+    let bad_kind = Config::from_yaml("actors: { a: { kind: nope } }").unwrap();
     assert!(Environment::from_config(&bad_kind, Buffer::default()).is_err());
-    assert!(Config::from_yaml("agents: { a: { kind: adder, colour: red } }").is_err());
+    assert!(Config::from_yaml("actors: { a: { kind: adder, colour: red } }").is_err());
 }
 
 /// A log destination that refuses every write.
@@ -209,7 +209,7 @@ struct Sleeper {
 }
 
 #[async_trait(?Send)]
-impl Agent for Sleeper {
+impl Actor for Sleeper {
     async fn handle(&self, message: Message, ctx: &Context) -> anyhow::Result<()> {
         let what = message.payload.as_str().unwrap().to_owned();
         let at = self.began.elapsed().as_secs();
@@ -270,7 +270,7 @@ async fn timers_become_thoughts_when_due() {
 struct Impatient;
 
 #[async_trait(?Send)]
-impl Agent for Impatient {
+impl Actor for Impatient {
     async fn handle(&self, _: Message, ctx: &Context) -> anyhow::Result<()> {
         ctx.think_after(Duration::from_secs(3600), "never")?;
         ctx.stop();

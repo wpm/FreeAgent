@@ -1,6 +1,6 @@
 //! Runs one episode natively, on a thread of its own.
 //!
-//! Agents are not `Send`, so an episode cannot move between threads: it is
+//! Actors are not `Send`, so an episode cannot move between threads: it is
 //! built and run on one dedicated thread with its own single-threaded
 //! runtime, exactly as the CLI runs it. The window hears about it through
 //! callbacks.

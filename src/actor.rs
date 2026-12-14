@@ -13,54 +13,54 @@ use tokio_util::sync::CancellationToken;
 use crate::log::Logger;
 use crate::{Event, Message};
 
-/// An agent: given one message, it may send any number of messages.
+/// An actor: given one message, it may send any number of messages.
 ///
-/// The environment may call `handle` many times at once for the same agent,
+/// The environment may call `handle` many times at once for the same actor,
 /// for received messages and thoughts alike, in no guaranteed order. The
 /// calls are concurrent but not parallel: they all run on one thread,
 /// taking turns at each `.await`. Any history, or any notion of a message
-/// having gone stale, is the agent's own business.
+/// having gone stale, is the actor's own business.
 ///
-/// By convention an agent that needs mutable state keeps it all in one
-/// field of its own struct (the type that implements `Agent`), such as a
+/// By convention an actor that needs mutable state keeps it all in one
+/// field of its own struct (the type that implements `Actor`), such as a
 /// single `state: RefCell<S>` field, borrowed briefly and never across an
 /// `.await`. [`Context`] holds none of it.
 #[async_trait(?Send)]
-pub trait Agent {
+pub trait Actor {
     async fn handle(&self, message: Message, ctx: &Context) -> anyhow::Result<()>;
 }
 
-/// Passed to every [`Agent::handle`] call: the agent's name, plus the
+/// Passed to every [`Actor::handle`] call: the actor's name, plus the
 /// framework services it acts through ([`send`](Self::send),
 /// [`think`](Self::think), [`think_after`](Self::think_after),
 /// [`log`](Self::log) and [`stop`](Self::stop)).
 ///
-/// The agent's own state lives in the agent struct, not here. A context is
-/// passed in rather than stored in the agent because it needs the run's
-/// table of mailboxes, which exists only once every agent has been built
-/// and the environment has started. Keeping it out of the agent also leaves
-/// the agent struct holding only what the agent itself knows.
+/// The actor's own state lives in the actor struct, not here. A context is
+/// passed in rather than stored in the actor because it needs the run's
+/// table of mailboxes, which exists only once every actor has been built
+/// and the environment has started. Keeping it out of the actor also leaves
+/// the actor struct holding only what the actor itself knows.
 ///
-/// Each agent has one context for the whole run, which every handler call
-/// borrows, so its message counter is shared by all of that agent's calls
+/// Each actor has one context for the whole run, which every handler call
+/// borrows, so its message counter is shared by all of that actor's calls
 /// in flight and message ids never repeat.
 pub struct Context<'run> {
-    /// This agent's place in the run, which is how a timer finds it again.
+    /// This actor's place in the run, which is how a timer finds it again.
     index: usize,
     name: String,
     sent: Cell<u64>,
     run: &'run RunServices,
 }
 
-/// An agent's one queue. Received messages and thoughts wait in it
+/// An actor's one queue. Received messages and thoughts wait in it
 /// together, in the order they were sent; each still says which it is
 /// ([`Message::is_thought`]).
 pub(crate) type Mailbox = UnboundedSender<Message>;
 
 /// A thought waiting for its time: when `due` comes, the environment puts
-/// `payload` on agent `agent`'s queue as a thought.
+/// `payload` on actor `actor`'s queue as a thought.
 pub(crate) struct Timer {
-    pub(crate) agent: usize,
+    pub(crate) actor: usize,
     pub(crate) due: Instant,
     pub(crate) payload: Value,
 }
@@ -102,17 +102,17 @@ impl<'run> Context<'run> {
         }
     }
 
-    /// This agent's name.
+    /// This actor's name.
     pub fn name(&self) -> &str {
         &self.name
     }
 
-    /// Sends `payload` to the agent named `to`. Sending to yourself is a
+    /// Sends `payload` to the actor named `to`. Sending to yourself is a
     /// thought: it goes on your own queue, like any message you receive. After the run has
     /// stopped, sending does nothing.
     pub fn send(&self, to: &str, payload: impl Serialize) -> anyhow::Result<()> {
         let Some(mailbox) = self.run.mailboxes.get(to) else {
-            bail!("{} sent to unknown agent {to:?}", self.name);
+            bail!("{} sent to unknown actor {to:?}", self.name);
         };
         if self.run.is_stopped() {
             return Ok(());
@@ -133,14 +133,14 @@ impl<'run> Context<'run> {
         Ok(())
     }
 
-    /// Puts `payload` on this agent's own queue as a thought.
+    /// Puts `payload` on this actor's own queue as a thought.
     pub fn think(&self, payload: impl Serialize) -> anyhow::Result<()> {
         self.send(&self.name, payload)
     }
 
-    /// Puts `payload` on this agent's own queue as a thought once `delay`
+    /// Puts `payload` on this actor's own queue as a thought once `delay`
     /// has passed, unless the run stops first. The delay counts from this
-    /// call. A timer cannot be cancelled: an agent that no longer wants one
+    /// call. A timer cannot be cancelled: an actor that no longer wants one
     /// recognizes it when it arrives (by a number it put in the payload,
     /// say) and ignores it. After the run has stopped, this does nothing.
     pub fn think_after(&self, delay: Duration, payload: impl Serialize) -> anyhow::Result<()> {
@@ -149,20 +149,20 @@ impl<'run> Context<'run> {
         }
         let payload = serde_json::to_value(payload)?;
         self.run.logger.event(Event::Timer {
-            agent: self.name.clone(),
+            actor: self.name.clone(),
             delay_ms: u64::try_from(delay.as_millis()).unwrap_or(u64::MAX),
             payload: payload.clone(),
         });
         // Cannot fail: the loop keeps the receiver as long as the run.
         let _ = self.run.timers.send(Timer {
-            agent: self.index,
+            actor: self.index,
             due: Instant::now() + delay,
             payload,
         });
         Ok(())
     }
 
-    /// Adds an annotation to the run log. Not an act in the world: no agent
+    /// Adds an annotation to the run log. Not an act in the world: no actor
     /// sees it. After the run has stopped, logging does nothing.
     pub fn log(&self, data: impl Serialize) {
         if self.run.is_stopped() {
@@ -170,7 +170,7 @@ impl<'run> Context<'run> {
         }
         let data = serde_json::to_value(data).unwrap_or_else(|e| Value::String(e.to_string()));
         self.run.logger.event(Event::Log {
-            agent: self.name.clone(),
+            actor: self.name.clone(),
             data,
         });
     }
