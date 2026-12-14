@@ -11,9 +11,11 @@
 //!
 //! It runs from the command line (`twenty-questions game.yaml --log
 //! game.jsonl`), or in the Free Agent desktop app, which builds its
-//! actors with [`build`] too.
+//! actors with [`build`] too. `twenty-questions score game.jsonl` scores
+//! a finished game from its log ([`score`]).
 
 pub mod classify;
+pub mod score;
 pub mod words;
 
 use free_agent::{Actor, ActorSpec, llm};

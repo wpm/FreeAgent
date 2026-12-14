@@ -303,6 +303,14 @@ async fn the_players_win_by_naming_the_object() {
         .collect();
     assert_eq!(classified, game.players_said());
     assert_eq!(classified.len(), 3);
+    // The log scores as the game went.
+    let log: String = game.lines.iter().map(|l| format!("{l}\n")).collect();
+    let scored = free_agent_twenty_questions::score::score(log.as_bytes(), None).unwrap();
+    assert_eq!(
+        scored.outcome,
+        free_agent_twenty_questions::score::Outcome::Won
+    );
+    assert_eq!(scored.questions, 2);
     let stop = game.lines.last().unwrap();
     assert_eq!(
         (&stop["event"], &stop["by"]),
