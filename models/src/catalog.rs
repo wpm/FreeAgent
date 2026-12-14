@@ -342,9 +342,7 @@ impl<K: Keys + Clone + 'static> Fetch for Http<K> {
 /// is infrastructure that the UI and the background fetches share, not
 /// agent state, so it is `Send` and `Sync`.
 #[derive(Clone)]
-pub struct Catalog {
-    inner: Arc<Inner>,
-}
+pub struct Catalog(Arc<Inner>);
 
 struct Inner {
     fetch: Box<dyn Fetch>,
@@ -359,24 +357,22 @@ impl Catalog {
     /// An empty catalog that fetches with `fetch` and counts a list stale
     /// after `ttl`.
     pub fn new(fetch: impl Fetch, ttl: Duration) -> Self {
-        Self {
-            inner: Arc::new(Inner {
-                fetch: Box::new(fetch),
-                ttl,
-                listings: Mutex::default(),
-            }),
-        }
+        Self(Arc::new(Inner {
+            fetch: Box::new(fetch),
+            ttl,
+            listings: Mutex::default(),
+        }))
     }
 
     /// How long a list stays fresh.
     pub fn ttl(&self) -> Duration {
-        self.inner.ttl
+        self.0.ttl
     }
 
     /// The sender for `endpoint`'s listing, made empty if it is new.
     fn sender(&self, endpoint: &Endpoint) -> watch::Sender<Listing> {
         let endpoint = endpoint.normalized();
-        let mut listings = self.inner.listings.lock().expect("no panic holds the lock");
+        let mut listings = self.0.listings.lock().expect("no panic holds the lock");
         listings
             .entry(endpoint.clone())
             .or_insert_with(|| watch::channel(Listing::empty(endpoint)).0)
@@ -422,7 +418,7 @@ impl Catalog {
         }
         let mut pending = Pending(Some(sender.clone()));
         let endpoint = sender.borrow().endpoint.clone();
-        let result = self.inner.fetch.fetch(&endpoint).await;
+        let result = self.0.fetch.fetch(&endpoint).await;
         pending.0 = None;
         let at = SystemTime::now();
         sender.send_modify(|listing| {
@@ -459,7 +455,7 @@ impl Catalog {
     ///
     /// When the file cannot be written.
     pub fn save(&self, path: &Path) -> anyhow::Result<()> {
-        let listings = self.inner.listings.lock().expect("no panic holds the lock");
+        let listings = self.0.listings.lock().expect("no panic holds the lock");
         let mut saved: Vec<Saved> = listings
             .values()
             .filter_map(|sender| {
