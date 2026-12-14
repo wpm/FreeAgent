@@ -14,16 +14,19 @@ flowchart TB
   end
   GUI["gui: free-agent-gui (Tauri back end)"]
   UI["gui/ui: free-agent-gui-ui (Leptos, wasm32)"]
-  CORE["core: free-agent (actors, environment, log, models)"]
+  CORE["core: free-agent (actors, environment, log)"]
   TYPES["types: free-agent-types (Message, Event, Config)"]
+  MD["model-discovery (endpoints, model catalog, keys)"]
   CLI --> AL --> CORE --> TYPES
+  CORE --> MD
   GUI --> AL
   GUI --> CORE
   UI --> TYPES
   GUI -. hosts .-> UI
 ```
 
-- **`core/`** is the library, `free-agent`: actors, the environment that runs them, the JSONL log, and choosing an LLM (the `models` module).
+- **`core/`** is the library, `free-agent`: actors, the environment that runs them, and the JSONL log. Its `models` module holds Free Agent's settings for `model-discovery`.
+- **`model-discovery/`** finds the models OpenAI-compatible endpoints offer and remembers the user's choice. It knows nothing of Free Agent and is meant to be released on its own.
 - **`types/`** is `free-agent-types`, the data the core shares with the front end. It builds for wasm32; the core is native only and re-exports it.
 - **`apps/<app>/`** is one app, its own crate: its kinds of actor (`KINDS` and `build`) and its own CLI. Its configuration files live beside it. Apps share no CLI code yet; that may be factored out once there are more of them.
 - **`gui/`** is `free-agent-gui`, the one desktop app (Tauri), which loads and runs any app's configuration. It depends on every app crate and builds a configuration's actors from whichever app has the kind. **`gui/ui/`** is its Leptos front end, depending only on `types` and [leptos-rich-chat](https://crates.io/crates/leptos-rich-chat).
@@ -70,7 +73,7 @@ flowchart LR
 
 ### Choosing a model
 
-The core's `models` module is the part of a model picker below the UI: OpenAI-compatible endpoints (a built-in set plus your own), each one's model list (cached, refreshed in the background, with health), and remembered choices. See [docs/models.md](docs/models.md).
+The `model-discovery` crate is the part of a model picker below the UI: OpenAI-compatible endpoints (a built-in set plus your own), each one's model list (cached, refreshed in the background, with health), and remembered choices. See [docs/models.md](docs/models.md).
 
 ```sh
 cargo run -p free-agent --bin free-agent-models -- check

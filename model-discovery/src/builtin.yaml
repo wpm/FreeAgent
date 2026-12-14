@@ -1,4 +1,4 @@
-# The endpoints Free Agent knows out of the box, by name. Each is an
+# The endpoints model-discovery knows out of the box, by name. Each is an
 # OpenAI-compatible base URL and the name of the variable that holds its
 # API key: the keychain entry, or the environment variable, of that name.
 #

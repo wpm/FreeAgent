@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 
 use serde::{Deserialize, Serialize};
 
-use crate::models::Endpoint;
+use crate::Endpoint;
 
 /// The built-in endpoints, by name, from `builtin.yaml` in this module's
 /// source.
@@ -83,8 +83,11 @@ pub enum Origin {
 /// An endpoint in a [`Registry`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry<'a> {
+    /// The name it is known by, such as `anthropic`.
     pub name: &'a str,
+    /// The endpoint.
     pub endpoint: &'a Endpoint,
+    /// Whether it is built in, changed by the user or added by the user.
     pub origin: Origin,
 }
 
@@ -177,7 +180,7 @@ impl Registry {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::secret::tests::name;
+    use crate::secret::tests::name;
 
     fn endpoint(url: &str) -> Endpoint {
         Endpoint::new(url, None)
