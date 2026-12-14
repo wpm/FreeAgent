@@ -75,7 +75,7 @@ actors:
       model: claude-sonnet-5-5
     time_limit: 15m       # no secret: the host's model picks one
     thoughts: [start]
-    display: { color: host, side: right }
-  alice: { kind: llm, prompt: [rules, team, scout], tools: [say, wait], display: { color: player } }
-  bob: { kind: llm, prompt: [rules, team, keeper], tools: [say, wait], display: { color: player } }
-  carol: { kind: llm, prompt: [rules, team, closer], tools: [say, wait], display: { color: player } }
+    display: { color: blue, side: center }
+  alice: { kind: llm, prompt: [rules, team, scout], tools: [say, wait] }
+  bob: { kind: llm, prompt: [rules, team, keeper], tools: [say, wait] }
+  carol: { kind: llm, prompt: [rules, team, closer], tools: [say, wait] }

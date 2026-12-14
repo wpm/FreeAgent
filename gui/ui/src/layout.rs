@@ -5,69 +5,120 @@
 //!
 //! ```yaml
 //! actors:
-//!   host:  { kind: llm, display: { color: host, side: right } }
-//!   alice: { kind: llm, display: { color: player } }
+//!   host:  { kind: llm, display: { color: blue, side: center } }
+//!   alice: { kind: llm }
 //! ```
 //!
-//! Actors with the same `color` key share a color; an actor with none has
-//! a color of its own. Colors are handed out in name order, one per
-//! distinct key. `side` is `left` or `right`; actors without one alternate
-//! left and right in name order, starting on the left.
+//! `color` is either the name of a [`PALETTE`] color, which the actor then
+//! always gets, or any other key, which actors share: actors with the same
+//! key share a color. An actor with no `color` has one of its own. Colors
+//! not named outright are handed out in name order from the palette,
+//! skipping the named ones while any are left. `side` is `left`, `right`
+//! or `center`; actors without one alternate left and right in name order,
+//! starting on the left.
 
 use std::collections::BTreeMap;
 
 use free_agent_types::{Config, Event, Message};
 use serde_json::Value;
 
-/// A side of the transcript.
+/// The actors' colors, as (name, bubble, text), in the order they are
+/// handed out: the primary colors first, then the secondary ones, then a
+/// few more. Fixed, so the same configuration looks the same every run.
+/// Each is dark or bright enough to read on both the light and dark
+/// themes.
+pub const PALETTE: [(&str, &str, &str); 10] = [
+    ("red", "#d32f2f", "#ffffff"),
+    ("blue", "#1565c0", "#ffffff"),
+    ("yellow", "#fbc02d", "#1f2328"),
+    ("green", "#2e7d32", "#ffffff"),
+    ("orange", "#ef6c00", "#ffffff"),
+    ("purple", "#6a1b9a", "#ffffff"),
+    ("teal", "#00838f", "#ffffff"),
+    ("pink", "#c2185b", "#ffffff"),
+    ("brown", "#6d4c41", "#ffffff"),
+    ("slate", "#546e7a", "#ffffff"),
+];
+
+/// Where in the transcript an actor's balloons sit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {
     /// Against the left edge.
     Left,
     /// Against the right edge.
     Right,
+    /// In the middle.
+    Center,
 }
 
 /// Where an actor's balloons sit, and its color.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Placement {
-    /// The side its balloons sit on.
+    /// Where its balloons sit.
     pub side: Side,
-    /// Its color's number: actors that share a color share a number.
-    /// Numbers start at 0 and count distinct colors in name order.
+    /// Its color: an index into [`PALETTE`].
     pub color: usize,
 }
 
-/// What decides an actor's color: a key it shares, or its own name.
-#[derive(PartialEq, Eq, PartialOrd, Ord)]
+/// What decides an actor's color, other than a palette color named
+/// outright: a key it shares, or its own name.
+#[derive(PartialEq, Eq)]
 enum ColorKey<'a> {
     Shared(String),
     Own(&'a str),
 }
 
+/// The palette index of the color called `name`, if there is one.
+fn named(name: &str) -> Option<usize> {
+    PALETTE
+        .iter()
+        .position(|(n, _, _)| n.eq_ignore_ascii_case(name))
+}
+
 /// Each actor's placement, by name.
 pub fn placements(config: &Config) -> BTreeMap<String, Placement> {
-    let mut colors = Vec::new();
+    let display = |actor: &free_agent_types::ActorConfig, key: &str| {
+        actor
+            .settings
+            .get("display")
+            .and_then(|d| d.get(key))
+            .cloned()
+    };
+    // Colors named outright are kept for the actors that name them.
+    let reserved: Vec<usize> = config
+        .actors
+        .values()
+        .filter_map(|a| display(a, "color")?.as_str().and_then(named))
+        .collect();
+    let mut free = (0..PALETTE.len()).filter(|i| !reserved.contains(i)).cycle();
+    let mut keys: Vec<(ColorKey, usize)> = Vec::new();
     let mut unsided = 0;
     let mut placed = BTreeMap::new();
     for (name, actor) in &config.actors {
-        let display = actor.settings.get("display");
-        let field = |key: &str| display.and_then(|d| d.get(key));
-        let key = match field("color") {
-            Some(Value::String(color)) => ColorKey::Shared(color.clone()),
-            Some(Value::Null) | None => ColorKey::Own(name),
-            Some(other) => ColorKey::Shared(other.to_string()),
-        };
-        let color = match colors.iter().position(|seen| *seen == key) {
-            Some(color) => color,
+        let color = display(actor, "color");
+        let color = match color.as_ref().and_then(Value::as_str).and_then(named) {
+            Some(index) => index,
             None => {
-                colors.push(key);
-                colors.len() - 1
+                let key = match color {
+                    Some(Value::String(key)) => ColorKey::Shared(key),
+                    Some(Value::Null) | None => ColorKey::Own(name),
+                    Some(other) => ColorKey::Shared(other.to_string()),
+                };
+                match keys.iter().find(|(seen, _)| *seen == key) {
+                    Some((_, index)) => *index,
+                    None => {
+                        // Every color is named outright: share them.
+                        let index = free.next().unwrap_or(keys.len() % PALETTE.len());
+                        keys.push((key, index));
+                        index
+                    }
+                }
             }
         };
-        let side = match field("side").and_then(Value::as_str) {
+        let side = match display(actor, "side").as_ref().and_then(Value::as_str) {
             Some("left") => Side::Left,
             Some("right") => Side::Right,
+            Some("center") => Side::Center,
             _ => {
                 unsided += 1;
                 if unsided % 2 == 1 {
@@ -163,6 +214,29 @@ actors:
     }
 
     #[test]
+    fn a_named_color_is_kept_for_its_actor_and_center_is_a_side() {
+        // Twenty Questions: the host centered and blue, each player its
+        // own color, alternating sides.
+        let yaml = "
+actors:
+  host: { kind: llm, display: { color: blue, side: center } }
+  alice: { kind: llm }
+  bob: { kind: llm }
+  carol: { kind: llm }
+";
+        let blue = named("blue").unwrap();
+        assert_eq!(
+            placed(yaml),
+            [
+                row("alice", Side::Left, 0),
+                row("bob", Side::Right, 2),
+                row("carol", Side::Left, 3),
+                row("host", Side::Center, blue),
+            ]
+        );
+    }
+
+    #[test]
     fn a_color_key_named_like_an_actor_is_not_that_actors_color() {
         let yaml = "
 actors:
@@ -176,7 +250,8 @@ actors:
                 row("a", Side::Left, 0),
                 row("b", Side::Left, 1),
                 row("c", Side::Left, 0),
-            ]
+            ],
+            "an unknown side counts as none"
         );
     }
 

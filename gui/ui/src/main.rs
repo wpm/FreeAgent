@@ -17,7 +17,7 @@ use leptos::task::spawn_local;
 use leptos_rich_chat::{Look, Names, Position, RichChatStyle, Transcript};
 use serde::Deserialize;
 
-use layout::{Side, announcement, placements};
+use layout::{PALETTE, Side, announcement, placements};
 use picker::{Catalog, ModelSpec};
 use properties::{Properties, Settings};
 
@@ -48,23 +48,6 @@ const NOTICE: &str = "notice";
 /// The name of the transcript entries that announce a change in the game.
 const ANNOUNCE: &str = "announce";
 
-/// The actors' colors, as (bubble, text), in the order they are handed
-/// out: the primary colors first, then the secondary ones, then a few
-/// more. Fixed, so the same configuration looks the same every run. Each
-/// is dark or bright enough to read on both the light and dark themes.
-const PALETTE: [(&str, &str); 10] = [
-    ("#d32f2f", "#ffffff"), // red
-    ("#1565c0", "#ffffff"), // blue
-    ("#fbc02d", "#1f2328"), // yellow
-    ("#2e7d32", "#ffffff"), // green
-    ("#ef6c00", "#ffffff"), // orange
-    ("#6a1b9a", "#ffffff"), // purple
-    ("#00838f", "#ffffff"), // teal
-    ("#c2185b", "#ffffff"), // pink
-    ("#6d4c41", "#ffffff"), // brown
-    ("#546e7a", "#ffffff"), // slate
-];
-
 /// Where each actor's bubbles sit and their colors, by [`placements`]:
 /// the nth color is the nth of the palette, wrapping around. The app's
 /// notices and the game's announcements are centered.
@@ -81,10 +64,11 @@ fn names(config: Option<&Config>) -> Names {
         .into_iter()
         .flatten()
         .fold(names, |names, (actor, placement)| {
-            let (background, foreground) = PALETTE[placement.color % PALETTE.len()];
+            let (_, background, foreground) = PALETTE[placement.color % PALETTE.len()];
             let side = match placement.side {
                 Side::Left => Position::Left,
                 Side::Right => Position::Right,
+                Side::Center => Position::Center,
             };
             names.name(
                 actor,
