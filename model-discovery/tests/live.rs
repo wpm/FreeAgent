@@ -1,23 +1,31 @@
 //! Against real endpoints. These are ignored by default: run them with
 //!
 //! ```sh
-//! cargo test -p free-agent --test models_live -- --ignored
+//! cargo test -p model-discovery --test live -- --ignored
 //! ```
 //!
-//! `anthropic` needs `ANTHROPIC_API_KEY` in the OS keychain (see
-//! `free-agent-models key set`) or the environment, and spends one output
-//! token on the ping. `a_wrong_key_is_an_auth_failure` needs only the
+//! `anthropic` needs `ANTHROPIC_API_KEY` in the environment, or in the OS
+//! keychain under the service named by `MODEL_DISCOVERY_KEYCHAIN_SERVICE`
+//! (`model-discovery` when unset), and spends one output token on the
+//! ping. `a_wrong_key_is_an_auth_failure` needs only the
 //! network: it sends a made-up key.
 
-use free_agent::models::secret::os;
-use free_agent::models::{Catalog, Fetch, Health, Http, ModelSpec, builtin};
+use model_discovery::secret::{Keychain, os};
+use model_discovery::{Catalog, Fetch, Health, Http, ModelSpec, builtin};
+
+/// The keys to use: the OS keychain under the service named by
+/// `MODEL_DISCOVERY_KEYCHAIN_SERVICE`, then the environment.
+fn keys() -> Keychain<os::Os> {
+    let service = std::env::var("MODEL_DISCOVERY_KEYCHAIN_SERVICE");
+    os::keychain(service.as_deref().unwrap_or("model-discovery"))
+}
 
 /// List the built-in endpoint named `name`'s models through a catalog, check it is
 /// healthy, then ping the first model whose id contains `prefer` (or the
 /// first model).
 async fn list_and_ping(name: &str, prefer: &str) {
     let endpoint = builtin()[name].clone();
-    let catalog = Catalog::new(Http::new(os::keychain()), Catalog::DEFAULT_TTL);
+    let catalog = Catalog::new(Http::new(keys()), Catalog::DEFAULT_TTL);
     let listing = catalog.refresh(&endpoint).await;
     assert_eq!(listing.health(), Health::Healthy, "{:?}", listing.error());
     assert!(!listing.models.is_empty());
@@ -33,7 +41,7 @@ async fn list_and_ping(name: &str, prefer: &str) {
         endpoint,
         model: model.id.clone(),
     };
-    let took = Http::new(os::keychain()).ping(&spec).await.unwrap();
+    let took = Http::new(keys()).ping(&spec).await.unwrap();
     println!("{} answered in {took:?}", spec.model);
 }
 
@@ -46,11 +54,11 @@ async fn anthropic() {
 #[tokio::test]
 #[ignore = "needs the network"]
 async fn a_wrong_key_is_an_auth_failure() {
-    use free_agent::models::secret::Environment;
+    use model_discovery::secret::Environment;
     let mut endpoint = builtin()["anthropic"].clone();
-    endpoint.key_name = Some("FREE_AGENT_LIVE_WRONG_KEY".parse().unwrap());
+    endpoint.key_name = Some("MODEL_DISCOVERY_LIVE_WRONG_KEY".parse().unwrap());
     // SAFETY: no other thread of this test reads the environment.
-    unsafe { std::env::set_var("FREE_AGENT_LIVE_WRONG_KEY", "sk-ant-wrong") };
+    unsafe { std::env::set_var("MODEL_DISCOVERY_LIVE_WRONG_KEY", "sk-ant-wrong") };
     let error = Http::new(Environment).fetch(&endpoint).await.unwrap_err();
     assert_eq!(error.health(), Health::AuthFailed, "{error}");
 }

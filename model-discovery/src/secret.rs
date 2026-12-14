@@ -8,8 +8,6 @@
 //! takes its keys from the environment alone. There is never a plaintext
 //! fallback. Where a key is comes back as a [`KeyStatus`], which never
 //! holds the key.
-//!
-//! Ported from the earlier Free Agent's `secret.rs`.
 
 use std::fmt;
 
@@ -191,7 +189,8 @@ fn present(key: &SecretString) -> bool {
 
 /// The OS credential store: the macOS Keychain, the Windows Credential
 /// Manager or the Linux Secret Service, through `keyring`. Each key is an
-/// entry whose service is [`os::SERVICE`] and whose account is its name.
+/// entry whose service is the application's (see [`os::Os::new`]) and
+/// whose account is the key's name.
 #[cfg(feature = "os-keychain")]
 pub mod os {
     use keyring::Entry;
@@ -199,17 +198,36 @@ pub mod os {
 
     use super::{KeyName, Keychain, Store};
 
-    /// The service every key's entry is stored under: the app's
-    /// identifier, as in `gui/tauri.conf.json`.
-    pub const SERVICE: &str = "io.github.wpm.free-agent";
+    /// The OS credential store, holding one application's keys.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct Os {
+        service: String,
+    }
 
-    /// The OS credential store.
-    #[derive(Debug, Clone, Copy, Default)]
-    pub struct Os;
+    impl Os {
+        /// The keys stored under `service`: the application's identifier,
+        /// such as `com.example.my-app`. Applications that share a service
+        /// share their keys.
+        pub fn new(service: impl Into<String>) -> Self {
+            Self {
+                service: service.into(),
+            }
+        }
 
-    /// The OS credential store, then the process environment.
-    pub fn keychain() -> Keychain<Os> {
-        Keychain(Os)
+        /// The service every key's entry is stored under.
+        pub fn service(&self) -> &str {
+            &self.service
+        }
+
+        fn entry(&self, name: &KeyName) -> anyhow::Result<Entry> {
+            Entry::new(&self.service, name.as_str()).map_err(failed)
+        }
+    }
+
+    /// The keys `service` holds in the OS credential store, then the
+    /// process environment.
+    pub fn keychain(service: impl Into<String>) -> Keychain<Os> {
+        Keychain(Os::new(service))
     }
 
     /// What `keyring` says went wrong, which describes the store and
@@ -230,10 +248,6 @@ pub mod os {
         }
     }
 
-    fn entry(name: &KeyName) -> anyhow::Result<Entry> {
-        Entry::new(SERVICE, name.as_str()).map_err(failed)
-    }
-
     /// Run `act` on a thread of its own. On Linux, `keyring` talks to
     /// the Secret Service through an async runtime of its own, which
     /// panics if it is started on a thread already running one, as any
@@ -244,7 +258,7 @@ pub mod os {
 
     impl Store for Os {
         fn read(&self, name: &KeyName) -> anyhow::Result<Option<SecretString>> {
-            apart(|| match entry(name)?.get_password() {
+            apart(|| match self.entry(name)?.get_password() {
                 Ok(key) => Ok(Some(SecretString::from(key))),
                 Err(keyring::Error::NoEntry) => Ok(None),
                 Err(error) => Err(failed(error)),
@@ -253,14 +267,14 @@ pub mod os {
 
         fn write(&self, name: &KeyName, key: &SecretString) -> anyhow::Result<()> {
             apart(|| {
-                entry(name)?
+                self.entry(name)?
                     .set_password(key.expose_secret())
                     .map_err(failed)
             })
         }
 
         fn delete(&self, name: &KeyName) -> anyhow::Result<()> {
-            apart(|| match entry(name)?.delete_credential() {
+            apart(|| match self.entry(name)?.delete_credential() {
                 Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
                 Err(error) => Err(failed(error)),
             })
@@ -275,8 +289,8 @@ pub(crate) mod tests {
     #[cfg(feature = "os-keychain")]
     #[tokio::test]
     async fn the_os_store_can_be_asked_from_inside_an_async_task() {
-        let name = name("FREE_AGENT_TEST_UNSET_KEY");
-        let status = super::os::keychain().status(&name);
+        let name = name("MODEL_DISCOVERY_TEST_UNSET_KEY");
+        let status = super::os::keychain("model-discovery-test").status(&name);
         assert!(
             matches!(status, KeyStatus::Missing | KeyStatus::Unavailable(_)),
             "{status:?}"
@@ -344,7 +358,7 @@ pub(crate) mod tests {
     const UNAVAILABLE: &str = "the OS credential store is unavailable: no Secret Service";
 
     /// A variable no test sets.
-    const UNSET: &str = "FREE_AGENT_TEST_UNSET_KEY";
+    const UNSET: &str = "MODEL_DISCOVERY_TEST_UNSET_KEY";
 
     #[test]
     fn a_key_name_refuses_what_looks_like_a_key_without_echoing_it() {

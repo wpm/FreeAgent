@@ -5,8 +5,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
-use free_agent::models::{Catalog, Endpoint, Fetch, FetchError, Health, ModelInfo};
 use futures::future::BoxFuture;
+use model_discovery::{Catalog, Endpoint, Fetch, FetchError, Files, Health, ModelInfo, Storage};
 use tokio::sync::Semaphore;
 
 /// A fetch in memory that counts its calls and answers only when the test
@@ -194,17 +194,20 @@ fn a_refresh_can_run_on_another_thread() {
 #[tokio::test]
 async fn a_saved_catalog_starts_the_next_run_with_its_lists_and_their_times() {
     let folder = tempfile::tempdir().unwrap();
-    let path = folder.path().join("catalog.json");
+    let files = Files::new(
+        folder.path().join("models.yaml"),
+        folder.path().join("catalog.json"),
+    );
     let fetch = Gated::new(&["a", "b"]);
     let catalog = Catalog::new(fetch.clone(), DAY);
     // Nothing saved yet is an empty catalog.
-    catalog.load(&path).unwrap();
+    catalog.restore(files.load_catalog().unwrap());
     fetch.release(1);
     let fetched = catalog.refresh(&endpoint()).await;
-    catalog.save(&path).unwrap();
+    files.save_catalog(&catalog.snapshot()).unwrap();
 
     let next = Catalog::new(Gated::new(&[]), DAY);
-    next.load(&path).unwrap();
+    next.restore(files.load_catalog().unwrap());
     let loaded = next.listing(&endpoint());
     assert_eq!(loaded.models, fetched.models);
     assert_eq!(loaded.fetched_at, fetched.fetched_at);
@@ -217,7 +220,7 @@ async fn a_saved_catalog_starts_the_next_run_with_its_lists_and_their_times() {
     let fresh = Catalog::new(newer.clone(), DAY);
     newer.release(1);
     fresh.refresh(&endpoint()).await;
-    fresh.load(&path).unwrap();
+    fresh.restore(files.load_catalog().unwrap());
     assert_eq!(ids(&fresh.listing(&endpoint()).models), ["c"]);
 }
 
@@ -294,7 +297,7 @@ fn a_failure_says_what_kind_of_trouble_the_endpoint_is_in() {
 
 #[tokio::test]
 async fn a_model_the_list_lacks_is_a_warning_with_the_list_s_age() {
-    use free_agent::models::Vetting;
+    use model_discovery::Vetting;
     let fetch = Gated::new(&["a"]);
     let catalog = Catalog::new(fetch.clone(), DAY);
     assert_eq!(catalog.listing(&endpoint()).vet("a"), Vetting::Unknown);

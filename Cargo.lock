@@ -1474,19 +1474,13 @@ version = "0.0.0"
 dependencies = [
  "anyhow",
  "async-trait",
- "clap",
- "dirs 6.0.0",
  "free-agent-types",
  "futures",
  "humantime",
- "keyring",
- "reqwest 0.12.28",
- "secrecy",
+ "model-discovery",
  "serde",
  "serde_json",
  "serde_yaml_ng",
- "tempfile",
- "thiserror 2.0.21",
  "tokio",
  "tokio-stream",
  "tokio-util",
@@ -2086,6 +2080,16 @@ name = "humantime"
 version = "2.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "15cdd26707701c53297e2fa6afb323d55fbc1d0810c3aec078ae3ef0424c3c15"
+
+[[package]]
+name = "humantime-serde"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "57a3db5ea5923d99402c94e9feb261dc5ee9b4efa158b0315f788cf549cc200c"
+dependencies = [
+ "humantime",
+ "serde",
+]
 
 [[package]]
 name = "hybrid-array"
@@ -2957,6 +2961,27 @@ dependencies = [
  "libc",
  "wasi",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "model-discovery"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "dirs 6.0.0",
+ "futures",
+ "humantime",
+ "humantime-serde",
+ "keyring",
+ "reqwest 0.12.28",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]

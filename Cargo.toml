@@ -1,8 +1,9 @@
 [workspace]
-# `core` is the library, `free-agent`, with model selection as its
-# `models` module; `types` is the data it shares with the front end.
+# `core` is the library, `free-agent`; `types` is the data it shares with
+# the front end. `model-discovery` finds the models LLM endpoints offer:
+# it knows nothing of Free Agent, so it can be released on its own.
 # Each app under `apps/` is a crate holding its kinds of actor and its own
 # CLI. `gui` is the one desktop app (Tauri), which runs any app's
 # configuration; `gui/ui` is its Leptos front end (wasm32).
-members = ["core", "types", "apps/adder", "gui", "gui/ui"]
+members = ["core", "types", "model-discovery", "apps/adder", "gui", "gui/ui"]
 resolver = "3"

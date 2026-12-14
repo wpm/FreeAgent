@@ -1,19 +1,16 @@
 //! The models each endpoint offers, fetched once and shared.
 
 use std::collections::HashMap;
-use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
-use anyhow::Context as _;
 use futures::future::BoxFuture;
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
-use crate::models::secret::{KeyName, Keys};
-use crate::models::settings::write_atomically;
-use crate::models::{Endpoint, ModelInfo, ModelSpec};
+use crate::secret::{KeyName, Keys};
+use crate::{Endpoint, ModelInfo, ModelSpec};
 
 /// What one endpoint offers, as of when it was fetched, and whether it
 /// answered when last asked. The whole list carries its provenance and
@@ -53,7 +50,10 @@ pub enum Vetting {
     /// It does.
     Listed,
     /// It did not, in the list fetched at `fetched_at`: warn.
-    NotListed { fetched_at: SystemTime },
+    NotListed {
+        /// When the list without the model was fetched.
+        fetched_at: SystemTime,
+    },
     /// No list has been fetched, so there is no knowing.
     Unknown,
 }
@@ -137,20 +137,38 @@ impl Listing {
 /// Why fetching a model list failed. Never carries a key.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum FetchError {
+    /// The endpoint needs a key, and there is none by its name.
     #[error("no API key named {0}: store it in the keychain or set the environment variable")]
     MissingKey(KeyName),
+    /// The keys could not be read: what went wrong, never the key.
     #[error("{0}")]
     Keychain(String),
+    /// The endpoint answered with an error.
     #[error("{url} answered {status}: {body}")]
     Status {
+        /// What was asked for.
         url: String,
+        /// The HTTP status code.
         status: u16,
+        /// The start of the answer's body.
         body: String,
     },
+    /// The endpoint could not be reached, or stopped answering.
     #[error("could not reach {url}: {detail}")]
-    Transport { url: String, detail: String },
+    Transport {
+        /// What was asked for.
+        url: String,
+        /// What went wrong.
+        detail: String,
+    },
+    /// The endpoint answered, but not with what was asked for.
     #[error("{url} sent no model list: {detail}")]
-    Decode { url: String, detail: String },
+    Decode {
+        /// What was asked for.
+        url: String,
+        /// Why the answer could not be read.
+        detail: String,
+    },
 }
 
 impl FetchError {
@@ -340,7 +358,7 @@ impl<K: Keys + Clone + 'static> Fetch for Http<K> {
 ///
 /// A catalog is cheap to clone, and every clone is the same catalog: it
 /// is infrastructure that the UI and the background fetches share, not
-/// actor state, so it is `Send` and `Sync`.
+/// per-caller state, so it is `Send` and `Sync`.
 #[derive(Clone)]
 pub struct Catalog(Arc<Inner>);
 
@@ -448,48 +466,35 @@ impl Catalog {
         }
     }
 
-    /// Write every fetched list to `path`, so the next run starts with
-    /// them.
+    /// Every fetched list, with when it was fetched, for a [`Storage`]
+    /// to keep so the next run starts with them. Health is not kept: it
+    /// is each run's own.
     ///
-    /// # Errors
-    ///
-    /// When the file cannot be written.
-    pub fn save(&self, path: &Path) -> anyhow::Result<()> {
+    /// [`Storage`]: crate::Storage
+    pub fn snapshot(&self) -> Snapshot {
         let listings = self.0.listings.lock().expect("no panic holds the lock");
-        let mut saved: Vec<Saved> = listings
+        let mut lists: Vec<Saved> = listings
             .values()
             .filter_map(|sender| {
                 let listing = sender.borrow();
                 Some(Saved {
                     endpoint: listing.endpoint.clone(),
-                    fetched_at: humantime::format_rfc3339_nanos(listing.fetched_at?).to_string(),
+                    fetched_at: listing.fetched_at?,
                     models: listing.models.to_vec(),
                 })
             })
             .collect();
         drop(listings);
-        saved.sort_by(|a, b| a.endpoint.base_url.cmp(&b.endpoint.base_url));
-        write_atomically(path, &serde_json::to_vec_pretty(&saved)?)
+        lists.sort_by(|a, b| a.endpoint.base_url.cmp(&b.endpoint.base_url));
+        Snapshot(lists)
     }
 
-    /// Take in the lists saved at `path` by [`Catalog::save`], replacing
-    /// any older ones held for the same endpoints. A missing file is an
-    /// empty one.
-    ///
-    /// # Errors
-    ///
-    /// When the file cannot be read or is not a saved catalog.
-    pub fn load(&self, path: &Path) -> anyhow::Result<()> {
-        let text = match std::fs::read_to_string(path) {
-            Ok(text) => text,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(error) => return Err(error).with_context(|| format!("reading {}", path.display())),
-        };
-        let saved: Vec<Saved> = serde_json::from_str(&text)
-            .with_context(|| format!("reading the catalog in {}", path.display()))?;
-        for saved in saved {
-            let fetched_at = humantime::parse_rfc3339(&saved.fetched_at)
-                .with_context(|| format!("reading the catalog in {}", path.display()))?;
+    /// Take in the lists in `snapshot`, made by [`Catalog::snapshot`],
+    /// replacing any older ones held for the same endpoints. A list never
+    /// replaces a newer one.
+    pub fn restore(&self, snapshot: Snapshot) {
+        for saved in snapshot.0 {
+            let fetched_at = saved.fetched_at;
             self.sender(&saved.endpoint).send_if_modified(|listing| {
                 let newer = listing.fetched_at.is_none_or(|held| held < fetched_at);
                 if newer {
@@ -499,7 +504,23 @@ impl Catalog {
                 newer
             });
         }
-        Ok(())
+    }
+}
+
+/// The fetched lists of a [`Catalog`], as [`Catalog::snapshot`] takes them
+/// and [`Catalog::restore`] puts them back: what a [`Storage`] keeps
+/// between runs. It serializes as a list of endpoints, each with its
+/// models and an RFC 3339 `fetched_at`.
+///
+/// [`Storage`]: crate::Storage
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Snapshot(Vec<Saved>);
+
+impl Snapshot {
+    /// Whether the snapshot holds no lists.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
     }
 }
 
@@ -516,11 +537,12 @@ impl Drop for Pending {
 }
 
 /// One endpoint's list in a saved catalog.
-#[derive(Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct Saved {
     endpoint: Endpoint,
     /// RFC 3339, in UTC.
-    fetched_at: String,
+    #[serde(with = "humantime_serde")]
+    fetched_at: SystemTime,
     models: Vec<ModelInfo>,
 }
 

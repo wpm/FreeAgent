@@ -1,8 +1,8 @@
-//! What an actor's configuration names: an endpoint and a model on it.
+//! What a configuration names: an endpoint and a model on it.
 
 use serde::{Deserialize, Serialize};
 
-use crate::models::secret::KeyName;
+use crate::secret::KeyName;
 
 /// An OpenAI-compatible API: its base URL, such as
 /// `https://api.anthropic.com/v1`, and the name of its API key, if it
@@ -87,7 +87,8 @@ impl ModelInfo {
     }
 }
 
-/// The model an actor uses: what its configuration holds.
+/// A model on an endpoint: what a picker produces, and what a
+/// configuration holds to name the model it uses.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ModelSpec {
     /// Where the model is.
