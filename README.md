@@ -4,10 +4,34 @@ Self-directed actors that talk by sending asynchronous messages.
 
 This is a ground-up rewrite. The previous code (the actor library and the Social Deduction app) is in the git history before this commit.
 
+## Layout
+
+```mermaid
+flowchart TB
+  subgraph adder["apps/adder: free-agent-adder"]
+    AL["lib: its kinds of actor"]
+    CLI["bin adder (CLI)"]
+  end
+  GUI["gui: free-agent-gui (Tauri back end)"]
+  UI["gui/ui: free-agent-gui-ui (Leptos, wasm32)"]
+  CORE["core: free-agent (actors, environment, log, models)"]
+  TYPES["types: free-agent-types (Message, Event, Config)"]
+  CLI --> AL --> CORE --> TYPES
+  GUI --> AL
+  GUI --> CORE
+  UI --> TYPES
+  GUI -. hosts .-> UI
+```
+
+- **`core/`** is the library, `free-agent`: actors, the environment that runs them, the JSONL log, and choosing an LLM (the `models` module).
+- **`types/`** is `free-agent-types`, the data the core shares with the front end. It builds for wasm32; the core is native only and re-exports it.
+- **`apps/<app>/`** is one app, its own crate: its kinds of actor (`KINDS` and `build`) and its own CLI. Its configuration files live beside it. Apps share no CLI code yet; that may be factored out once there are more of them.
+- **`gui/`** is `free-agent-gui`, the one desktop app (Tauri), which loads and runs any app's configuration. It depends on every app crate and builds a configuration's actors from whichever app has the kind. **`gui/ui/`** is its Leptos front end, depending only on `types` and [leptos-rich-chat](https://crates.io/crates/leptos-rich-chat).
+
 ## Try it
 
 ```sh
-cargo run -- run examples/arithmetic.yaml
+cargo run -p free-agent-adder -- run apps/adder/adder.yaml
 ```
 
 The actor `asker` starts with one thought: ask `adder` for the sum of `[2, 3]`. It sends `[2, 3]`, `adder` answers `5`, and `asker` stops the run. The JSONL log goes to standard output, or to a file with `--log run.jsonl`.
@@ -18,22 +42,23 @@ The desktop app is a [Tauri](https://tauri.app) window holding a [Leptos](https:
 
 ```sh
 rustup target add wasm32-unknown-unknown
-cargo install trunk tauri-cli
-cd desktop
+cargo install --locked trunk
+cargo install --locked tauri-cli --version "^2"   # --locked: unpinned deps break the build
+cd gui
 cargo tauri dev
 cargo tauri build   # a packaged app, in target/release/bundle
 ```
 
 On Linux, Tauri needs WebKitGTK and friends first: see [Tauri's prerequisites](https://tauri.app/start/prerequisites/).
 
-Load a configuration (the same YAML file as above), or pass its path to the app as its one argument, then press **Run**. Run stays disabled until a configuration is loaded. The actors run natively, on a thread of their own, exactly as in the CLI, and each episode writes its JSONL log to the app's log folder (the transcript ends with its path). Each actor gets its own color from a fixed palette (primary colors first) and the actors alternate between the left and right sides, so a configuration looks the same every run. The ⚙ button, or **Settings…** in the menu (Cmd+, on macOS, Ctrl+, elsewhere), opens the properties: a **General** tab (a default model name, not used yet) and, once a configuration is loaded, a **Configuration** tab showing its actors.
+Load a configuration (any app's, such as the YAML file above), or pass its path to the app as its one argument, then press **Run**. Run stays disabled until a configuration is loaded. The actors run natively, on a thread of their own, exactly as in the CLI, and each episode writes its JSONL log to the app's log folder (the transcript ends with its path). Each actor gets its own color from a fixed palette (primary colors first) and the actors alternate between the left and right sides, so a configuration looks the same every run. The ⚙ button, or **Settings…** in the menu (Cmd+, on macOS, Ctrl+, elsewhere), opens the properties: a **General** tab (a default model name, not used yet) and, once a configuration is loaded, a **Configuration** tab showing its actors.
 
 ```mermaid
 flowchart LR
-  subgraph window["webview: app (Leptos, wasm32)"]
+  subgraph window["webview: ui (Leptos, wasm32)"]
     UI["chatroom"]
   end
-  subgraph native["desktop (Tauri, native)"]
+  subgraph native["gui (Tauri, native)"]
     C["commands: open_config, run, stop"]
     T["episode thread: Environment"]
   end
@@ -43,14 +68,12 @@ flowchart LR
   T --> LOG[("JSONL log")]
 ```
 
-The front end shares only data with the actors' side: `Message`, `Event` and `Config` live in the small `types` crate (`free-agent-types`), which builds for wasm32 and which the library re-exports. The library itself is native only.
-
 ### Choosing a model
 
-The `models` crate is the part of a model picker below the UI: OpenAI-compatible endpoints (a built-in set plus your own), each one's model list (cached, refreshed in the background, with health), and remembered choices. See [models/README.md](models/README.md).
+The core's `models` module is the part of a model picker below the UI: OpenAI-compatible endpoints (a built-in set plus your own), each one's model list (cached, refreshed in the background, with health), and remembered choices. See [docs/models.md](docs/models.md).
 
 ```sh
-cargo run -p free-agent-models -- check
+cargo run -p free-agent --bin free-agent-models -- check
 ```
 
 ## Model
@@ -87,7 +110,7 @@ flowchart LR
 ```yaml
 actors:
   asker:
-    kind: asker              # a kind of actor written in Rust
+    kind: asker              # a kind of actor the app writes in Rust
     thoughts:                # inception: its first thoughts
       - { to: adder, numbers: [2, 3] }
   adder:

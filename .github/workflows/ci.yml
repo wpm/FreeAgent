@@ -31,6 +31,6 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       # The front end runs in the desktop app's webview: check it, and the
       # shared types it uses, for wasm32.
-      - run: cargo clippy -p free-agent-app --target wasm32-unknown-unknown -- -D warnings
+      - run: cargo clippy -p free-agent-gui-ui --target wasm32-unknown-unknown -- -D warnings
       - run: cargo test --workspace
-      - run: cargo run -- run examples/arithmetic.yaml
+      - run: cargo run -p free-agent-adder -- run apps/adder/adder.yaml

@@ -1,0 +1,49 @@
+[package]
+name = "free-agent"
+version = "0.0.0"
+edition = "2024"
+description = "Self-directed actors that talk by sending asynchronous messages"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/wpm/FreeAgent"
+
+[features]
+default = ["cli", "os-keychain"]
+# The `free-agent-models` command line program.
+cli = ["dep:clap", "os-keychain"]
+# Keys in the OS credential store: the macOS Keychain, the Windows
+# Credential Manager or the Linux Secret Service. Without it, keys come
+# from the environment alone.
+os-keychain = ["dep:keyring"]
+
+[[bin]]
+name = "free-agent-models"
+path = "src/bin/free-agent-models.rs"
+required-features = ["cli"]
+
+[dependencies]
+anyhow = "1"
+async-trait = "0.1"
+clap = { version = "4", features = ["derive"], optional = true }
+dirs = "6"
+free-agent-types = { path = "../types" }
+futures = "0.3"
+humantime = "2"
+# Pure-Rust Secret Service (zbus), so Linux needs no libdbus to build.
+keyring = { version = "3", optional = true, features = ["apple-native", "windows-native", "async-secret-service", "tokio", "crypto-rust"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+secrecy = "0.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml_ng = "0.10"
+tempfile = "3"
+thiserror = "2"
+# 1.37: a watch::Sender is Clone.
+tokio = { version = "1.37", features = ["macros", "rt", "signal", "sync", "time"] }
+tokio-stream = "0.1"
+tokio-util = { version = "0.7", features = ["time"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+
+[dev-dependencies]
+# A paused clock: a timeout then fires only when every task is stuck, so it
+# detects a deadlock without depending on how fast the machine is.
+tokio = { version = "1", features = ["test-util"] }
