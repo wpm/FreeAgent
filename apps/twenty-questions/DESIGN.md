@@ -78,7 +78,7 @@ Nothing in 20 Questions needs a group other than `everyone`. The `players` group
 
 Today `AgentConfig` is `kind` + `thoughts`, and kinds are a `match` inside the core crate. Apps in their own crates need two changes:
 
-- **Kinds come from the apps.** `Config::environment` takes a builder: `Fn(&str kind, &AgentSettings) -> anyhow::Result<Box<dyn Agent>>`. Each app crate exports its kinds; the CLI and the desktop app chain the ones they link (arithmetic + twenty-questions).
+- **Kinds come from outside the core.** `Config::environment` takes a builder: `Fn(&str kind, &AgentSettings) -> anyhow::Result<Box<dyn Agent>>`. `free-agent-llm` provides the `llm` kind; an app crate provides the **tools** that kind can be given (20 Questions: `classify`). The CLI and the desktop app chain the ones they link.
 - **Each agent carries open settings** (`#[serde(flatten)]` into a JSON map) that its kind deserializes into its own type. A top-level `defaults:` map is merged under every agent's settings, key by key. That is the "shared default" for model and temperature, and it is generic: the core does not know what a model is.
 
 ```yaml
@@ -98,8 +98,9 @@ prompts:            # named parts, joined in order to make a system prompt
 
 agents:
   host:
-    kind: twenty-questions/host
+    kind: llm
     prompt: [host]
+    tools: [classify]       # the game's rules, as code; see section 4
     model: { endpoint: ..., model: claude-opus-5-5 }   # a stronger host
     temperature: 0.2
     secret: a teapot          # absent: the host's model picks one
