@@ -1478,6 +1478,8 @@ dependencies = [
  "futures",
  "humantime",
  "model-discovery",
+ "reqwest 0.12.28",
+ "secrecy",
  "serde",
  "serde_json",
  "serde_yaml_ng",
@@ -1507,8 +1509,11 @@ dependencies = [
  "anyhow",
  "free-agent",
  "free-agent-adder",
+ "free-agent-twenty-questions",
  "humantime",
+ "model-discovery",
  "serde",
+ "serde_yaml_ng",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
@@ -1527,8 +1532,25 @@ dependencies = [
  "leptos-rich-chat",
  "serde",
  "serde-wasm-bindgen",
+ "serde_json",
  "wasm-bindgen",
  "wasm-bindgen-futures",
+]
+
+[[package]]
+name = "free-agent-twenty-questions"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "clap",
+ "free-agent",
+ "humantime",
+ "humantime-serde",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "tokio",
 ]
 
 [[package]]

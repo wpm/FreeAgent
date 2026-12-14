@@ -6,6 +6,8 @@
 //! page asks it for things by command and hears what happens by event (see
 //! [`tauri`]).
 
+mod layout;
+mod picker;
 mod properties;
 mod tauri;
 
@@ -15,6 +17,8 @@ use leptos::task::spawn_local;
 use leptos_rich_chat::{Look, Names, Position, RichChatStyle, Transcript};
 use serde::Deserialize;
 
+use layout::{PALETTE, Side, announcement, placements};
+use picker::{Catalog, ModelSpec};
 use properties::{Properties, Settings};
 
 fn main() {
@@ -41,42 +45,33 @@ struct Finished {
 /// The name of the transcript entries that are the app's, not an actor's.
 const NOTICE: &str = "notice";
 
-/// The actors' colors, as (bubble, text), in the order they are handed
-/// out: the primary colors first, then the secondary ones, then a few
-/// more. Fixed, so the same configuration looks the same every run. Each
-/// is dark or bright enough to read on both the light and dark themes.
-const PALETTE: [(&str, &str); 10] = [
-    ("#d32f2f", "#ffffff"), // red
-    ("#1565c0", "#ffffff"), // blue
-    ("#fbc02d", "#1f2328"), // yellow
-    ("#2e7d32", "#ffffff"), // green
-    ("#ef6c00", "#ffffff"), // orange
-    ("#6a1b9a", "#ffffff"), // purple
-    ("#00838f", "#ffffff"), // teal
-    ("#c2185b", "#ffffff"), // pink
-    ("#6d4c41", "#ffffff"), // brown
-    ("#546e7a", "#ffffff"), // slate
-];
+/// The name of the transcript entries that announce a change in the game.
+const ANNOUNCE: &str = "announce";
 
-/// Where each actor's bubbles sit and their colors. The actors come in
-/// the configuration's order (alphabetical by name): the nth gets the nth
-/// color, wrapping around, and the sides alternate, left first, so they
-/// split evenly between left and right.
-fn names<'a>(actors: impl Iterator<Item = &'a String>) -> Names {
+/// Where each actor's bubbles sit and their colors, by [`placements`]:
+/// the nth color is the nth of the palette, wrapping around. The app's
+/// notices and the game's announcements are centered.
+fn names(config: Option<&Config>) -> Names {
     let notice = Look::at(Position::Center)
         .background("transparent")
         .foreground("var(--rc-muted)");
-    actors
-        .enumerate()
-        .fold(Names::none().name(NOTICE, notice), |names, (i, actor)| {
-            let (background, foreground) = PALETTE[i % PALETTE.len()];
-            let side = if i % 2 == 0 {
-                Position::Left
-            } else {
-                Position::Right
+    let announce = Look::at(Position::Center)
+        .background("color-mix(in srgb, var(--rc-fg, CanvasText) 12%, transparent)")
+        .foreground("var(--rc-fg, CanvasText)");
+    let names = Names::none().name(NOTICE, notice).name(ANNOUNCE, announce);
+    config
+        .map(placements)
+        .into_iter()
+        .flatten()
+        .fold(names, |names, (actor, placement)| {
+            let (_, background, foreground) = PALETTE[placement.color % PALETTE.len()];
+            let side = match placement.side {
+                Side::Left => Position::Left,
+                Side::Right => Position::Right,
+                Side::Center => Position::Center,
             };
             names.name(
-                actor.as_str(),
+                actor,
                 Look::at(side).background(background).foreground(foreground),
             )
         })
@@ -92,9 +87,10 @@ fn App() -> impl IntoView {
     let show_properties = RwSignal::new(false);
 
     // Each actor's side and color follow from the loaded configuration.
-    let names = Signal::derive(move || {
-        loaded.with(|loaded| names(loaded.iter().flat_map(|l| l.config.actors.keys())))
-    });
+    let names =
+        Signal::derive(move || loaded.with(|loaded| names(loaded.as_ref().map(|l| &l.config))));
+    let catalog = Catalog::new();
+    provide_context(catalog);
 
     // The desktop app's Settings… menu item (Cmd+, or Ctrl+,) opens the
     // properties; Escape closes them, wherever the focus is.
@@ -114,19 +110,41 @@ fn App() -> impl IntoView {
     };
 
     if tauri::available() {
+        spawn_local(catalog.load());
+        spawn_local(async move {
+            if let Ok(model) = tauri::invoke::<Option<ModelSpec>>("default_model").await {
+                settings.update(|s| s.default_model = model);
+            }
+            tauri::listen("models-refreshed", move |_: serde_json::Value| {
+                catalog.refreshed.update(|n| *n += 1)
+            })
+            .await;
+        });
         spawn_local(async move {
             // A configuration named on the command line is loaded already.
             if let Ok(Some(current)) = tauri::invoke::<Option<Loaded>>("current_config").await {
                 loaded.set(Some(current));
             }
             tauri::listen("episode-event", move |event: Event| match event {
-                Event::Send { message } => transcript.update(|all| {
-                    all.push(leptos_rich_chat::Message::new(
-                        message.id.clone(),
-                        message.from.clone(),
-                        message.to_string(),
-                    ))
-                }),
+                Event::Log { .. } => {
+                    if let Some(text) = announcement(&event) {
+                        transcript.update(|all| {
+                            let id = format!("announce/{}", all.len());
+                            all.push(leptos_rich_chat::Message::new(id, ANNOUNCE, text));
+                        });
+                    }
+                }
+                Event::Send { message, .. } => {
+                    if let Some(text) = layout::balloon_text(&message) {
+                        transcript.update(|all| {
+                            all.push(leptos_rich_chat::Message::new(
+                                message.id.clone(),
+                                message.from.clone(),
+                                text,
+                            ))
+                        });
+                    }
+                }
                 Event::Stop { by } => notice(match by {
                     Some(actor) => format!("*{actor} stopped the episode.*"),
                     None => "*The episode was stopped.*".to_string(),
@@ -134,7 +152,7 @@ fn App() -> impl IntoView {
                 Event::Error { actor, id, error } => {
                     notice(format!("**{actor} failed handling {id}:** {error}"))
                 }
-                Event::Start | Event::Deliver { .. } | Event::Log { .. } | Event::Timer { .. } => {}
+                Event::Start | Event::Deliver { .. } | Event::Timer { .. } => {}
             })
             .await;
             tauri::listen("open-properties", move |()| show_properties.set(true)).await;

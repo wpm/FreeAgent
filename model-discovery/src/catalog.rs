@@ -238,9 +238,9 @@ impl<K: Keys + Clone + 'static> Http<K> {
     pub async fn ping(&self, spec: &ModelSpec) -> Result<Duration, FetchError> {
         let key = key(&self.keys, &spec.endpoint)?;
         let url = spec.endpoint.url("chat/completions");
-        let mut request = self
-            .client
-            .post(&url)
+        let mut request = spec
+            .endpoint
+            .apply_headers(self.client.post(&url))
             .timeout(PING_TIMEOUT)
             .json(&serde_json::json!({
                 "model": spec.model,
@@ -332,7 +332,7 @@ impl<K: Keys + Clone + 'static> Fetch for Http<K> {
             let mut models = Vec::new();
             let mut after: Option<String> = None;
             for _ in 0..MAX_PAGES {
-                let mut request = client.get(&url);
+                let mut request = endpoint.apply_headers(client.get(&url));
                 if let Some(key) = &key {
                     request = request.bearer_auth(key.expose_secret());
                 }

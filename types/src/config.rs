@@ -1,6 +1,10 @@
 //! A run's configuration, in YAML.
 //!
 //! ```yaml
+//! defaults:             # merged under every actor's own settings
+//!   temperature: 0.8
+//! prompts:              # named text, for kinds that build prompts from parts
+//!   rules: You are playing a game.
 //! actors:
 //!   asker:
 //!     kind: asker
@@ -8,6 +12,7 @@
 //!       - { to: adder, numbers: [2, 3] }
 //!   adder:
 //!     kind: adder
+//!     temperature: 0.2  # any other key is a setting for the kind
 //! ```
 
 use std::collections::BTreeMap;
@@ -15,30 +20,59 @@ use std::path::Path;
 
 use anyhow::Context as _;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
-/// A run's configuration: its actors, by name. Unknown fields are an
-/// error, so a misspelled one is caught rather than ignored.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+/// An actor's settings: every key of its configuration but `kind` and
+/// `thoughts`. What they mean is up to its kind, which deserializes them
+/// into a type of its own; the core never looks inside.
+pub type ActorSettings = Map<String, Value>;
+
+/// A run's configuration: its actors, by name, with the settings they
+/// share and the named prompts their kinds may use. Unknown top-level
+/// fields are an error, so a misspelled one is caught rather than
+/// ignored; an actor's unknown settings are its kind's to refuse.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
+    /// Settings every actor shares, merged key by key under its own:
+    /// where an actor gives a key itself, its own value wins.
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    pub defaults: ActorSettings,
+    /// Named pieces of text, such as the parts of a prompt, for kinds that
+    /// refer to them by name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub prompts: BTreeMap<String, String>,
     /// Every actor in the run, by the name others send to it by.
     pub actors: BTreeMap<String, ActorConfig>,
 }
 
-/// One actor's configuration: what kind it is and what it starts with.
+/// One actor's configuration: what kind it is, what it starts with, and
+/// its settings.
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ActorConfig {
     /// Which kind of actor: a name the program running the actors knows,
     /// such as the Adder app's `asker` and `adder`.
     pub kind: String,
     /// Inception: the thoughts the actor finds on its queue at the start.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub thoughts: Vec<Value>,
+    /// Every other key: settings for its kind. See
+    /// [`Config::settings`] for them merged with the defaults.
+    #[serde(flatten)]
+    pub settings: ActorSettings,
 }
 
 impl Config {
+    /// The settings of the actor named `name`: its own, merged key by key
+    /// over [`defaults`](Self::defaults). `None` when there is no such
+    /// actor.
+    pub fn settings(&self, name: &str) -> Option<ActorSettings> {
+        let actor = self.actors.get(name)?;
+        let mut merged = self.defaults.clone();
+        merged.extend(actor.settings.clone());
+        Some(merged)
+    }
+
     /// The configuration written in `text`, as YAML.
     ///
     /// # Errors
@@ -59,5 +93,63 @@ impl Config {
         let text =
             std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
         Self::from_yaml(&text).with_context(|| format!("parsing {}", path.display()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::Config;
+
+    const YAML: &str = "
+defaults:
+  temperature: 0.8
+  model: { model: small }
+prompts:
+  rules: Play fair.
+actors:
+  a: { kind: k, temperature: 0.2, colour: red }
+  b: { kind: k, thoughts: [go] }
+";
+
+    #[test]
+    fn an_actors_own_settings_win_over_the_defaults() {
+        let config = Config::from_yaml(YAML).unwrap();
+        let a = config.settings("a").unwrap();
+        assert_eq!(a["temperature"], json!(0.2));
+        assert_eq!(a["model"], json!({ "model": "small" }));
+        assert_eq!(a["colour"], json!("red"));
+        let b = config.settings("b").unwrap();
+        assert_eq!(b["temperature"], json!(0.8));
+        assert!(!b.contains_key("thoughts") && !b.contains_key("kind"));
+        assert_eq!(config.actors["b"].thoughts, [json!("go")]);
+        assert!(config.settings("c").is_none());
+        assert_eq!(config.prompts["rules"], "Play fair.");
+    }
+
+    #[test]
+    fn merging_is_key_by_key_not_deep() {
+        let config = Config::from_yaml(
+            "defaults: { model: { model: small, endpoint: e } }\nactors: { a: { kind: k, model: { model: big } } }",
+        )
+        .unwrap();
+        assert_eq!(
+            config.settings("a").unwrap()["model"],
+            json!({ "model": "big" })
+        );
+    }
+
+    #[test]
+    fn unknown_top_level_fields_are_refused() {
+        assert!(Config::from_yaml("actors: {}\ndefualts: {}").is_err());
+    }
+
+    #[test]
+    fn writes_back_what_it_read() {
+        let config = Config::from_yaml(YAML).unwrap();
+        let again = Config::from_yaml(&serde_yaml_ng::to_string(&config).unwrap()).unwrap();
+        assert_eq!(again.settings("a"), config.settings("a"));
+        assert_eq!(again.actors["b"].thoughts, config.actors["b"].thoughts);
     }
 }

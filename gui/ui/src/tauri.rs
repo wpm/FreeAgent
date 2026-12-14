@@ -3,6 +3,7 @@
 //! (`withGlobalTauri` in gui/tauri.conf.json).
 
 use js_sys::{Object, Reflect};
+use serde::Serialize;
 use serde::de::DeserializeOwned;
 use wasm_bindgen::prelude::*;
 
@@ -26,7 +27,25 @@ pub fn available() -> bool {
 /// Calls a command of the desktop app, which takes no arguments. A failure
 /// is the app's own message.
 pub async fn invoke<T: DeserializeOwned>(command: &str) -> Result<T, String> {
-    let value = invoke_js(command, Object::new().into())
+    call(command, Object::new().into()).await
+}
+
+/// Calls a command of the desktop app with `args`, an object whose fields
+/// are the command's arguments. A failure is the app's own message.
+pub async fn invoke_with<T: DeserializeOwned>(
+    command: &str,
+    args: &impl Serialize,
+) -> Result<T, String> {
+    // Plain objects, not JavaScript maps, as Tauri sends the arguments as
+    // JSON.
+    let args = args
+        .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
+        .map_err(|e| e.to_string())?;
+    call(command, args).await
+}
+
+async fn call<T: DeserializeOwned>(command: &str, args: JsValue) -> Result<T, String> {
+    let value = invoke_js(command, args)
         .await
         .map_err(|e| e.as_string().unwrap_or_else(|| format!("{e:?}")))?;
     serde_wasm_bindgen::from_value(value).map_err(|e| e.to_string())

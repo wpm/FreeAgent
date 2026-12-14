@@ -9,6 +9,7 @@ use std::io::Write;
 use std::thread::JoinHandle;
 
 use free_agent::{Config, Environment, Event};
+use model_discovery::ModelSpec;
 use tokio::sync::oneshot;
 
 use crate::kinds::build;
@@ -43,11 +44,13 @@ impl Drop for Running {
     }
 }
 
-/// Starts an episode of `config` that logs to `log`. `on_event` sees every
-/// event as it happens; `on_finish` gets the run's result once it has
-/// stopped and its log is flushed.
+/// Starts an episode of `config` that logs to `log`. Actors that name no
+/// model, nor find one in the defaults, use `default_model`. `on_event`
+/// sees every event as it happens; `on_finish` gets the run's result once
+/// it has stopped and its log is flushed.
 pub fn start(
     config: Config,
+    default_model: Option<ModelSpec>,
     log: impl Write + Send + 'static,
     on_event: impl Fn(&Event) + Send + 'static,
     on_finish: impl FnOnce(anyhow::Result<()>) + Send + 'static,
@@ -62,7 +65,11 @@ pub fn start(
                 .map_err(anyhow::Error::from)
                 .and_then(|runtime| {
                     runtime.block_on(async {
-                        let mut env = Environment::from_config(&config, build, log)?;
+                        let mut env = Environment::from_config(
+                            &config,
+                            |spec| build(spec, default_model.as_ref()),
+                            log,
+                        )?;
                         env.observe(on_event);
                         env.start(async {
                             // A stop, or the sender dropped, ends the run.
@@ -95,11 +102,12 @@ mod tests {
         let log = tempfile::NamedTempFile::new().unwrap();
         let running = start(
             config,
+            None,
             log.reopen().unwrap(),
             {
                 let shown = shown.clone();
                 move |event| {
-                    if let Event::Send { message } = event {
+                    if let Event::Send { message, .. } = event {
                         shown.lock().unwrap().push(message.to_string());
                     }
                 }
