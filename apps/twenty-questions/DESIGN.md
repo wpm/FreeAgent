@@ -148,7 +148,7 @@ stateDiagram-v2
 
 It runs in the handler that found the agent idle; later handlers only append and return. This is ordinary agent state (one `RefCell`), with no framework change.
 
-**Reconsider stale drafts** is the interesting knob. If others spoke while the model was writing, a person would usually look up and rethink before talking. The agent can do the same: throw the draft away (logging it) and call again with the new messages. This is agent cognition, not a turn rule: nobody is ever blocked from speaking, and a model that wants to speak still will. But it is a strong lever on talk-over, so it is a setting (`on_stale: reconsider | send`) and both are worth measuring. See Q3.
+**Reconsider stale drafts** is the interesting knob. If others spoke while the model was writing, a person would usually look up and rethink before talking. The agent can do the same: throw the draft away (logging it) and call again with the new messages. Bill (2026-12-14): this is cognition inside the player, not a rule. Nobody is ever blocked from speaking, and a model that wants to speak still will. But it is a strong lever on talk-over, so it is a setting (`on_stale: reconsider | send`, default `reconsider`) and both are worth measuring.
 
 ### Testing
 
@@ -156,30 +156,41 @@ A `Chat` trait is the seam: a scripted fake for deterministic tests (paused cloc
 
 ## 4. The host
 
-The host is the hard part. With untyped broadcast, it must judge from free text **both** whether a message is addressed to it **and** whether it is a question, a guess or chatter. That is exactly where the June attempt failed: it classified a batch by its last line and dropped questions. Bill chose untyped messages on purpose, so the proposal is not to override that but to **make every judgement visible and leave the bookkeeping to code**.
+**Everybody is just a prompt, the host included** (Bill, 2026-12-14). The host is the same `LlmAgent` as a player, with a host prompt. What differs is its **tools**.
 
-The host is an `LlmAgent` with the same history and coalescing, but its one tool is structured:
+A tool is code the app supplies, and an agent's config lists the tools it may call. Players get `say` and `wait`. The host gets `classify`, and **the rules of the game live in that tool's code**: counting, checking the win, blocking leaks, the time limit, ending. So the host's *judgement* is a prompt, and the *rules* are code the host calls, the way a person hosting the game keeps score on paper. Nothing about the host is a special agent kind; `twenty-questions` registers a tool, not an agent.
+
+```yaml
+host:
+  kind: llm
+  prompt: [host]
+  tools: [classify]            # from twenty-questions; `say` is not offered
+  secret: a teapot
+  time_limit: 15m
+```
+
+With untyped broadcast, the host must judge from free text **both** whether a message is addressed to it **and** whether it is a question, a guess or chatter. That is where the June attempt failed: it classified a batch by its last line and dropped questions. Bill chose untyped messages on purpose, and agreed that questions and guesses are rules of the game judged by the host. So the host's model **classifies every message**, and the tool's code does the bookkeeping:
 
 ```json
-{ "rulings": [
+{ "classifications": [
     { "message": "bob/7", "addressed_to_host": true, "kind": "question",
       "answer": "no", "text": "No." },
     { "message": "carol/3", "addressed_to_host": false, "kind": "chatter" }
 ] }
 ```
 
-The model judges. **Code does everything else:**
+`classify` is the host's only way to speak. Its code:
 
-- **Every message gets a ruling.** Each ruling names a message id, and code checks the host has ruled on every message since its last call. A message it skipped goes back into the next call, logged as `unruled`. This is the June bug made impossible to miss silently.
-- **Counting.** Code numbers questions and guesses, ignores a second ruling on the same message, and writes the announcement: `Question 7: No. (13 left)`. Players learn the count from what the host says, not from shared state.
-- **Ending.** A correct guess, or the 20th question answered, makes code send the final line (revealing the object on a loss) and call `ctx.stop()`.
-- **Logging.** Each ruling is a `log` event, so a transcript shows what the host thought every message was. The GUI's question counter reads these too.
+- **Checks every message got a classification.** Each names a message id; a message the host skipped goes back into its next call, logged as `unclassified`. This is the June bug made impossible to miss silently.
+- **Counts.** Numbers questions and guesses (a guess is a question), ignores a second classification of the same message, and writes the announcement: `Question 7: No. (13 left)`. Players learn the count from what the host says.
+- **Checks a win.** The model says a guess is correct; code accepts it only if the guess text names the object, normalized for case, articles and plurals. Otherwise it is logged as `disputed` and counts as a wrong guess.
+- **Blocks leaks.** A host `text` containing the object's name, or its head noun, is cut back to the bare "Yes"/"No".
+- **Ends the game.** A correct guess, the 20th question answered, or `time_limit` passing (a `think_after` timer set at the start) makes code send the final line, revealing the object on a loss, and call `ctx.stop()`.
+- **Logs.** Each classification is a `log` event, so a transcript shows what the host thought every message was. The GUI's question counter reads these.
 
-Things the old attempts learned, to decide now (Q1, Q2):
+One `classify` tool rather than several (`answer_question`, `judge_guess`) is deliberate: a classification of *every* message, chatter included, is what lets code see a dropped question. If small hosts cannot fill in the schema, separate tools are the fallback, at the cost of that visibility.
 
-- **Who decides a win?** October found models award wins for "Is it furniture?" (loveseat). It added a code check: the guess must contain the object's name, normalized. With untyped guesses that check is still possible on the message text.
-- **Leaks.** Code can refuse to send a host line containing the object's name.
-- **The judge's context.** October's host was most accurate shown the question *alone*, rewritten about the object ("Is a teapot alive?"). Our host needs the conversation to tell who is addressing it, so a first cut gives it the history. A later split (classify with history, answer without) is an experiment the logs can score.
+**The judge's context.** October's host was most accurate shown the question *alone*, rewritten about the object ("Is a teapot alive?"). Our host needs the conversation to tell who is addressing it, so the first cut gives it the history. Splitting classify-with-history from answer-without is a later experiment the logs can score.
 
 ### The secret
 
@@ -200,11 +211,11 @@ sequenceDiagram
   B->>A: (everyone) Agreed. Alice, you ask.
   Note over C: carol's draft "I'll ask!" is stale: reconsider, then wait()
   A->>H: (everyone) Host: is it alive?
-  Note over H: rulings: bob/1 chatter, alice/2 question → code counts 1
+  Note over H: classify: bob/1 chatter, alice/2 question → code counts 1
   H->>A: (everyone) Question 1: No. (19 left)
   Note over A,C: discussion continues ...
   C->>H: (everyone) Host: is it a teapot?
-  Note over H: ruling: guess, correct → code ends the game
+  Note over H: classify: guess, correct, names the object → code ends the game
   H->>A: (everyone) Yes! It was a teapot. You got it in 9.
   Note over H: ctx.stop()
 ```
@@ -214,7 +225,7 @@ sequenceDiagram
 ## Running it
 
 - **Headless:** `cargo run -p twenty-questions -- game.yaml --log game.jsonl`. The log is the only output; `--log -` writes it to standard output. Ctrl-C stops the run cleanly.
-- **GUI:** the desktop app links `twenty-questions`, opens the same YAML, and shows the transcript as today (agents alternate sides, fixed colors). Additions: a counter "Question 7 of 20" fed by the host's ruling events, and **Properties → Configuration** gains a model picker (from `free-agent-models`) and a temperature field per agent, plus the shared default. Edits apply to the next run; a **Save** writes them back to the YAML.
+- **GUI:** the desktop app links `twenty-questions`, opens the same YAML, and shows the transcript as today (agents alternate sides, fixed colors). Additions: a counter "Question 7 of 20" fed by the host's classification events, and **Properties → Configuration** gains a model picker (from `free-agent-models`) and a temperature field per agent, plus the shared default. Edits apply to the next run; a **Save** writes them back to the YAML.
 
 ## Measuring the prompts
 
@@ -222,29 +233,29 @@ Since the prompts are the product, the log should score them. A small `twenty-qu
 
 - won or lost, and in how many questions;
 - **talk-over**: messages sent while the sender's own call had unseen messages (needs `on_stale: send` to be interesting), and two questions to the host within N seconds of each other;
-- **unagreed questions**: questions to the host by someone other than the last speaker named in discussion (approximate; the host can rule on that too, if we like);
+- **unagreed questions**: questions to the host by someone other than the last speaker named in discussion (approximate; the host can classify that too, if we like);
 - wasted questions: repeats, and questions answered by earlier answers;
-- the host's rulings that a human later marks wrong, which is the eval set October found most useful.
+- the host's classifications that a human later marks wrong, which is the eval set October found most useful.
 
 ## Plan: thin verticals
 
 1. **Groups** in the core, with `everyone`; arithmetic still passes. Kinds registry and open per-agent settings with `defaults:`.
 2. **`free-agent-llm`**: `LlmAgent` with a fake `Chat`, coalescing, `say`/`wait`; one live test.
-3. **`apps/twenty-questions`, headless**: host with rulings and code counting, **one** player, fixed secret.
+3. **`apps/twenty-questions`, headless**: host with `classify`, code counting, win check, leak block, time limit, **one** player, fixed secret.
 4. **n players** and the prompts. This is where the real work starts: iterate on prompts against logs.
 5. **GUI**: run it in the desktop app, question counter, per-agent model and temperature.
 6. **Score** command.
 
+## Decided (Bill, 2026-12-14)
+
+- One tool, named `classify`, judging every message.
+- Everybody is just a prompt; the game's rules are the code of the tools the host calls.
+- Stale drafts are reconsidered inside the player, as cognition.
+- Code checks the win and blocks leaks.
+- The host has a time limit.
+
 ## Open questions
 
-1. **Does code check the win?** Recommendation: yes. The host's model rules "correct", and code accepts it only if the guess text names the object (normalized for case, articles, plurals). Otherwise the ruling is logged as disputed and counted as a wrong guess. This does not add a message type; it is how the host checks its own work.
-2. **Does code count, and block leaks?** Recommendation: yes to both. "The host decides what counts as a guess" stays true: the model decides *what* each message is, code keeps the tally. A model keeping its own count across 20 answers is the kind of thing models get wrong.
-3. **Reconsider stale drafts by default?** Recommendation: yes (`on_stale: reconsider`), with `send` available. It is how an agent thinks, not a rule of the game, but it makes turn-taking easier, so you may consider it cheating on the app's goal. Your call.
-4. **A time limit?** With purely emergent pacing, a game can stall: every player waits for someone else. Headless, that runs forever. Recommendation: the host has an optional `time_limit` (a `think_after` timer) and ends the game when it passes. It is a game rule, not a pacing rule. Players could also get a `wait_for` tool so silence is not permanent.
-5. **Group name:** `everyone` or `broadcast`?
-6. **What shape is the host's scoring tool?** Either way players stay untyped and the score is structured state code reads. Two options:
-   - **One `rule` tool, a ruling per message id** (proposed above). Every message gets a verdict, including "chatter" and "not to me", so code can tell when the host skipped one. That is the June failure, caught. Cost: a bigger schema, which small models fill in less reliably.
-   - **Separate tools**, e.g. `answer_question(message, answer)` and `judge_guess(message, correct)`, with silence for everything else. Each call is simpler, and a small model is more likely to get it right. But a dropped question looks the same as chatter, so the June bug becomes invisible again.
-
-   Recommendation: one `rule` tool, because seeing what the host *didn't* count is the point. If small hosts can't fill it in, fall back to separate tools and accept less visibility.
-7. **Cost.** Every player calls its model on every message, so a 4-player game of ~150 messages is roughly 300 to 600 calls even with coalescing. Fine for Haiku-class players; worth knowing before trying Opus at every seat.
+1. **Group name:** `everyone` or `broadcast`?
+2. **Cost.** Every player calls its model on every message, so a 4-player game of ~150 messages is roughly 300 to 600 calls even with coalescing. Fine for Haiku-class players; worth knowing before trying Opus at every seat.
+3. **`wait_for` for players?** A player that says nothing can only be woken by someone else. A `wait_for(seconds)` tool lets it look again after a quiet spell. Proposed yes; the time limit already stops a dead game.
