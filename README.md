@@ -1,6 +1,6 @@
 # Free Agent
 
-Self-directed agents that talk by sending asynchronous messages.
+Self-directed actors that talk by sending asynchronous messages.
 
 This is a ground-up rewrite. The previous code (the actor library and the Social Deduction app) is in the git history before this commit.
 
@@ -10,11 +10,11 @@ This is a ground-up rewrite. The previous code (the actor library and the Social
 cargo run -- run examples/arithmetic.yaml
 ```
 
-The agent `asker` starts with one thought: ask `adder` for the sum of `[2, 3]`. It sends `[2, 3]`, `adder` answers `5`, and `asker` stops the run. The JSONL log goes to standard output, or to a file with `--log run.jsonl`.
+The actor `asker` starts with one thought: ask `adder` for the sum of `[2, 3]`. It sends `[2, 3]`, `adder` answers `5`, and `asker` stops the run. The JSONL log goes to standard output, or to a file with `--log run.jsonl`.
 
 ### On the desktop
 
-The desktop app is a [Tauri](https://tauri.app) window holding a [Leptos](https://leptos.dev) chatroom, drawn with [leptos-rich-chat](https://crates.io/crates/leptos-rich-chat), that shows every message the agents send, as `Message`'s `Display` writes it.
+The desktop app is a [Tauri](https://tauri.app) window holding a [Leptos](https://leptos.dev) chatroom, drawn with [leptos-rich-chat](https://crates.io/crates/leptos-rich-chat), that shows every message the actors send, as `Message`'s `Display` writes it.
 
 ```sh
 rustup target add wasm32-unknown-unknown
@@ -26,7 +26,7 @@ cargo tauri build   # a packaged app, in target/release/bundle
 
 On Linux, Tauri needs WebKitGTK and friends first: see [Tauri's prerequisites](https://tauri.app/start/prerequisites/).
 
-Load a configuration (the same YAML file as above), or pass its path to the app as its one argument, then press **Run**. Run stays disabled until a configuration is loaded. The agents run natively, on a thread of their own, exactly as in the CLI, and each episode writes its JSONL log to the app's log folder (the transcript ends with its path). Each agent gets its own color from a fixed palette (primary colors first) and the agents alternate between the left and right sides, so a configuration looks the same every run. The ⚙ button, or **Settings…** in the menu (Cmd+, on macOS, Ctrl+, elsewhere), opens the properties: a **General** tab (a default model name, not used yet) and, once a configuration is loaded, a **Configuration** tab showing its agents.
+Load a configuration (the same YAML file as above), or pass its path to the app as its one argument, then press **Run**. Run stays disabled until a configuration is loaded. The actors run natively, on a thread of their own, exactly as in the CLI, and each episode writes its JSONL log to the app's log folder (the transcript ends with its path). Each actor gets its own color from a fixed palette (primary colors first) and the actors alternate between the left and right sides, so a configuration looks the same every run. The ⚙ button, or **Settings…** in the menu (Cmd+, on macOS, Ctrl+, elsewhere), opens the properties: a **General** tab (a default model name, not used yet) and, once a configuration is loaded, a **Configuration** tab showing its actors.
 
 ```mermaid
 flowchart LR
@@ -43,7 +43,7 @@ flowchart LR
   T --> LOG[("JSONL log")]
 ```
 
-The front end shares only data with the agents' side: `Message`, `Event` and `Config` live in the small `types` crate (`free-agent-types`), which builds for wasm32 and which the library re-exports. The library itself is native only.
+The front end shares only data with the actors' side: `Message`, `Event` and `Config` live in the small `types` crate (`free-agent-types`), which builds for wasm32 and which the library re-exports. The library itself is native only.
 
 ### Choosing a model
 
@@ -55,16 +55,16 @@ cargo run -p free-agent-models -- check
 
 ## Model
 
-A run has one **environment** and many **agents**. A referee, when a game needs one, is just an agent.
+A run has one **environment** and many **actors**. A referee, when a game needs one, is just an actor.
 
-- **One kind of message**: `{id, from, to, payload}`, where the payload is any JSON value. An agent may deserialize it into its own types. The id is the sender's name and its own count (`asker/2`).
-- **Thoughts are messages to yourself.** Each agent has one queue, holding received messages and thoughts together in the order they were sent; each message still says which it is (`from == to` is a thought). `ctx.think(p)` is `ctx.send(own_name, p)`. Acting on its own initiative is just handling thoughts.
-- **Inception.** The configuration can give an agent initial thoughts. The program adds every agent, then awaits `start`, which puts those thoughts on the agents' queues and runs until the run stops. There is no ready barrier: queues buffer.
-- **One loop, one thread.** The environment takes from every agent's queue, and starts a handler call for each message as it arrives, so many calls are in flight at once, several per agent if need be. They are concurrent, not parallel: all of them run inside one future on one thread, which is the simplest design and needs no `Arc` or locks. Revisit it if agents start blocking each other. The environment does not coordinate an agent's thoughts with its input; if a message can go stale, the agent decides.
-- **Timers are delayed thoughts.** `ctx.think_after(delay, p)` puts `p` on the agent's own queue as a thought once `delay` has passed. The central loop keeps every timer in one `tokio_util` `DelayQueue`; a due timer becomes an ordinary thought, sent and logged like any other. Queues never back up (each message gets a handler call as soon as it arrives), so timers need no priority. A timer cannot be cancelled: an agent ignores one it no longer wants, e.g. by a number in its payload. Stop drops timers not yet due.
-- **Context.** A handler gets `send` (its only act in the world), `think` and `think_after`, `log` (an annotation for the run log, seen by no agent) and `stop`. Agents cannot start a run.
-- **Stop** acts at once: running handlers are cancelled, undelivered messages are dropped, the log is flushed, and the run ends. A run ends only by a stop: from an agent, from outside (Ctrl-C), or because a handler failed.
-- **Agents own their state.** Agents share nothing and know each other only by name, as if on separate machines. Handlers take `&self`. By convention, an agent with mutable state keeps it all in one field of its own struct, such as `state: RefCell<S>`. History, if an agent wants one, is part of that state.
+- **One kind of message**: `{id, from, to, payload}`, where the payload is any JSON value. An actor may deserialize it into its own types. The id is the sender's name and its own count (`asker/2`).
+- **Thoughts are messages to yourself.** Each actor has one queue, holding received messages and thoughts together in the order they were sent; each message still says which it is (`from == to` is a thought). `ctx.think(p)` is `ctx.send(own_name, p)`. Acting on its own initiative is just handling thoughts.
+- **Inception.** The configuration can give an actor initial thoughts. The program adds every actor, then awaits `start`, which puts those thoughts on the actors' queues and runs until the run stops. There is no ready barrier: queues buffer.
+- **One loop, one thread.** The environment takes from every actor's queue, and starts a handler call for each message as it arrives, so many calls are in flight at once, several per actor if need be. They are concurrent, not parallel: all of them run inside one future on one thread, which is the simplest design and needs no `Arc` or locks. Revisit it if actors start blocking each other. The environment does not coordinate an actor's thoughts with its input; if a message can go stale, the actor decides.
+- **Timers are delayed thoughts.** `ctx.think_after(delay, p)` puts `p` on the actor's own queue as a thought once `delay` has passed. The central loop keeps every timer in one `tokio_util` `DelayQueue`; a due timer becomes an ordinary thought, sent and logged like any other. Queues never back up (each message gets a handler call as soon as it arrives), so timers need no priority. A timer cannot be cancelled: an actor ignores one it no longer wants, e.g. by a number in its payload. Stop drops timers not yet due.
+- **Context.** A handler gets `send` (its only act in the world), `think` and `think_after`, `log` (an annotation for the run log, seen by no actor) and `stop`. Actors cannot start a run.
+- **Stop** acts at once: running handlers are cancelled, undelivered messages are dropped, the log is flushed, and the run ends. A run ends only by a stop: from an actor, from outside (Ctrl-C), or because a handler failed.
+- **Actors own their state.** Actors share nothing and know each other only by name, as if on separate machines. Handlers take `&self`. By convention, an actor with mutable state keeps it all in one field of its own struct, such as `state: RefCell<S>`. History, if an actor wants one, is part of that state.
 
 ```mermaid
 flowchart LR
@@ -85,9 +85,9 @@ flowchart LR
 ## Configuration
 
 ```yaml
-agents:
+actors:
   asker:
-    kind: asker              # a kind of agent written in Rust
+    kind: asker              # a kind of actor written in Rust
     thoughts:                # inception: its first thoughts
       - { to: adder, numbers: [2, 3] }
   adder:
@@ -102,9 +102,9 @@ One JSON object per line, each with `time`, `run` (a UUID per run) and `event`:
 |---|---|
 | `start` | |
 | `send` | `message` |
-| `deliver` | `agent`, `id` |
-| `log` | `agent`, `data` |
-| `error` | `agent`, `id`, `error` |
+| `deliver` | `actor`, `id` |
+| `log` | `actor`, `data` |
+| `error` | `actor`, `id`, `error` |
 | `stop` | `by` (absent when stopped from outside) |
 
 ## License

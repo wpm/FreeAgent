@@ -8,8 +8,8 @@ use crate::Loaded;
 /// Settings that belong to the app rather than to a configuration.
 #[derive(Clone, Default)]
 pub struct Settings {
-    /// The model an agent uses when its configuration names none. Nothing
-    /// reads it yet: it is here for the first agents that call a model.
+    /// The model an actor uses when its configuration names none. Nothing
+    /// reads it yet: it is here for the first actors that call a model.
     pub default_model: String,
 }
 
@@ -90,7 +90,7 @@ fn General(settings: RwSignal<Settings>) -> impl IntoView {
                 prop:value=move || settings.with(|s| s.default_model.clone())
                 on:input=move |ev| settings.update(|s| s.default_model = event_target_value(&ev))
             />
-            <small>"Not used yet: no agent calls a model so far."</small>
+            <small>"Not used yet: no actor calls a model so far."</small>
         </label>
     }
 }
@@ -102,10 +102,10 @@ fn Configuration(loaded: RwSignal<Option<Loaded>>) -> impl IntoView {
     move || {
         loaded.get().map(|Loaded { file, config }| {
             let rows = config
-                .agents
+                .actors
                 .into_iter()
-                .map(|(name, agent)| {
-                    let thoughts = agent
+                .map(|(name, actor)| {
+                    let thoughts = actor
                         .thoughts
                         .iter()
                         .map(ToString::to_string)
@@ -114,7 +114,7 @@ fn Configuration(loaded: RwSignal<Option<Loaded>>) -> impl IntoView {
                     view! {
                         <tr>
                             <td>{name}</td>
-                            <td>{agent.kind}</td>
+                            <td>{actor.kind}</td>
                             <td><code>{thoughts}</code></td>
                         </tr>
                     }
@@ -124,7 +124,7 @@ fn Configuration(loaded: RwSignal<Option<Loaded>>) -> impl IntoView {
                 <p>"From " <code>{file}</code></p>
                 <table>
                     <thead>
-                        <tr><th>"Agent"</th><th>"Kind"</th><th>"Starting thoughts"</th></tr>
+                        <tr><th>"Actor"</th><th>"Kind"</th><th>"Starting thoughts"</th></tr>
                     </thead>
                     <tbody>{rows}</tbody>
                 </table>

@@ -1,7 +1,7 @@
 //! A run's configuration, in YAML.
 //!
 //! ```yaml
-//! agents:
+//! actors:
 //!   asker:
 //!     kind: asker
 //!     thoughts:
@@ -20,16 +20,16 @@ use serde_json::Value;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
-    pub agents: BTreeMap<String, AgentConfig>,
+    pub actors: BTreeMap<String, ActorConfig>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct AgentConfig {
-    /// Which kind of agent: a name the program running the agents knows,
+pub struct ActorConfig {
+    /// Which kind of actor: a name the program running the actors knows,
     /// such as one of the `free-agent` library's scenarios.
     pub kind: String,
-    /// Inception: the thoughts the agent finds on its queue at the start.
+    /// Inception: the thoughts the actor finds on its queue at the start.
     #[serde(default)]
     pub thoughts: Vec<Value>,
 }
