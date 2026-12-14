@@ -1,0 +1,29 @@
+[package]
+name = "free-agent-twenty-questions"
+version = "0.0.0"
+edition = "2024"
+description = "Twenty Questions on Free Agent: a host and players who are all prompts, with the game's rules in the host's classify tool"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/wpm/FreeAgent"
+publish = false
+
+[[bin]]
+name = "twenty-questions"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+async-trait = "0.1"
+clap = { version = "4", features = ["derive"] }
+free-agent = { path = "../../core" }
+humantime = "2"
+humantime-serde = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt", "signal", "time"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
+
+[lints]
+workspace = true

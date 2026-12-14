@@ -1534,6 +1534,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "free-agent-twenty-questions"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "clap",
+ "free-agent",
+ "humantime",
+ "humantime-serde",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "free-agent-types"
 version = "0.0.0"
 dependencies = [

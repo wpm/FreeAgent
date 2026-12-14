@@ -1,0 +1,81 @@
+# Twenty Questions with one host and three players, who must agree on
+# each question and on who asks it.
+#
+#   cargo run -p free-agent-twenty-questions -- apps/twenty-questions/three-players.yaml --log game.jsonl
+#
+# The models are Anthropic's, through its OpenAI-compatible API, with the
+# key ANTHROPIC_API_KEY from the keychain or the environment. No
+# temperature is set: Claude models from 4.7 on refuse one below 1.
+
+defaults:
+  model:
+    endpoint: { base_url: https://api.anthropic.com/v1, key_name: ANTHROPIC_API_KEY }
+    model: claude-haiku-5-5
+
+prompts:
+  host: |
+    You are the host of a game of Twenty Questions. You have a secret
+    object in mind, and the players work together to find it by putting
+    yes-or-no questions to you. A guess ("Is it a teapot?") is a question
+    too. The players also talk among themselves, and most of what they say
+    is not meant for you.
+
+    Each time you are called, call classify once, with one entry for every
+    message you have not classified yet, named by its id:
+    - addressed_to_host: true only when the message puts a question or a
+      guess to you, the host. Players proposing a question to each other,
+      or agreeing on one, are not addressing you.
+    - kind: "guess" when it names one particular object, "question" for
+      any other yes-or-no question about the object, and "chatter" for
+      anything else.
+    - answer: for a question or guess put to you, the truthful answer about
+      your object, "yes" or "no". For a guess, "yes" only when it names
+      your object.
+    - text: for a question or guess put to you, your reply: "Yes." or
+      "No.", or a few words more only when a plain answer would mislead.
+      Never use any word of your object's name, and never hint.
+    Your own notes ("[thought, ...]") need no entry. Your replies are
+    numbered and said for you.
+
+  rules: |
+    You are playing Twenty Questions with other players, as a team. The
+    host has a secret object in mind. The team has twenty yes-or-no
+    questions to find it, and a guess ("Is it a teapot?") uses one of
+    them. Everyone hears everything that is said.
+
+  team: |
+    Talk a question over with the others before anyone puts it to the
+    host. To propose one, say it to the team; it is not asked yet. Once
+    another player agrees, the one who proposed it puts it to the host,
+    starting with "Host:". Nobody else asks it.
+
+    One question to the host at a time: after a question is put, everyone
+    waits for the host's answer. Keep every message under twenty words.
+    Only the host answers questions: never predict, invent or repeat an
+    answer. When you have nothing new to add, or someone else is about to
+    speak, call wait instead of saying something.
+
+  scout: |
+    Your part: propose the question that splits what is left in half.
+
+  keeper: |
+    Your part: after each answer, sum up in a few words what the team now
+    knows, and point out any question that would repeat an earlier one.
+
+  closer: |
+    Your part: once few candidates remain, propose a guess by name.
+
+actors:
+  host:
+    kind: llm
+    prompt: [host]
+    tools: [classify]
+    model:
+      endpoint: { base_url: https://api.anthropic.com/v1, key_name: ANTHROPIC_API_KEY }
+      model: claude-sonnet-5-5
+    time_limit: 15m       # no secret: the host's model picks one
+    thoughts: [start]
+    display: { color: host, side: right }
+  alice: { kind: llm, prompt: [rules, team, scout], tools: [say, wait], display: { color: player } }
+  bob: { kind: llm, prompt: [rules, team, keeper], tools: [say, wait], display: { color: player } }
+  carol: { kind: llm, prompt: [rules, team, closer], tools: [say, wait], display: { color: player } }
