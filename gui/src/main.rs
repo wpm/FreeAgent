@@ -1,19 +1,21 @@
 //! Free Agent on the desktop: the Leptos chatroom (`ui`) in a Tauri window,
-//! running any app's configuration natively.
+//! running any app's configuration natively and showing past runs.
 //!
-//! The window asks for things by command: [`open_config`],
-//! [`current_config`], [`set_config`], [`save_config`], [`run`] and
+//! The window asks for things by command: [`open`],
+//! [`current`], [`set_config`], [`save_config`], [`run`] and
 //! [`stop`], and the model picker's commands in [`models`]. A running
 //! episode tells the window what happens by event: [`EVENT`] carries each
 //! [`Event`] as the log records it, and [`FINISHED`] says the episode has
 //! stopped.
 //!
-//! Start it with a configuration's path to have that one loaded at once:
+//! Start it with the path of a configuration, or of a run's log, to have
+//! that one loaded at once:
 //! `free-agent-gui apps/adder/adder.yaml`.
 
 // No console window behind the app on Windows, in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod files;
 mod kinds;
 mod models;
 mod runner;
@@ -29,6 +31,7 @@ use tauri::menu::{Menu, MenuItem, MenuItemKind, PredefinedMenuItem, Submenu};
 use tauri::{AppHandle, Emitter, Manager, State, Wry};
 use tauri_plugin_dialog::DialogExt;
 
+use files::{Loaded, Opened};
 use models::Models;
 
 /// Each event of the running episode, as an [`Event`].
@@ -44,17 +47,6 @@ const RUN: &str = "menu-run";
 /// The reader chose Settings… from the menu, or pressed its shortcut.
 const SETTINGS: &str = "menu-settings";
 
-/// The configuration the app runs, and the file it came from.
-#[derive(Clone, Serialize)]
-struct Loaded {
-    /// The file's name, for showing.
-    file: String,
-    /// The file, which [`save_config`] writes.
-    #[serde(skip)]
-    path: PathBuf,
-    config: Config,
-}
-
 #[derive(Clone, Serialize)]
 struct Finished {
     /// Why the episode failed, if it did.
@@ -66,6 +58,10 @@ struct Finished {
 #[derive(Default)]
 struct AppState {
     loaded: Mutex<Option<Loaded>>,
+    /// The log of the run on screen, if any.
+    log: Mutex<Option<PathBuf>>,
+    /// The folder of the last file loaded, where the next Load starts.
+    folder: Mutex<Option<PathBuf>>,
     /// The running episode, if any, until it has finished.
     running: Mutex<Option<runner::Running>>,
 }
@@ -90,19 +86,17 @@ fn update_menu(app: &AppHandle) {
     let _ = items.run.set_text(if running { "Stop" } else { "Run" });
 }
 
-fn load(path: &Path, state: &AppState) -> Result<Loaded, String> {
-    let config = Config::load(path).map_err(|e| format!("{e:#}"))?;
-    let file = path.file_name().map_or_else(
-        || path.display().to_string(),
-        |name| name.to_string_lossy().into_owned(),
-    );
-    let loaded = Loaded {
-        file,
-        path: path.to_path_buf(),
-        config,
-    };
-    *state.loaded.lock().unwrap() = Some(loaded.clone());
-    Ok(loaded)
+/// Loads the file at `path`: a configuration, or a run's log, which brings
+/// its configuration too. If it cannot be read the state is unchanged.
+fn load(path: &Path, state: &AppState) -> Result<Opened, String> {
+    refuse_while_running(state)?;
+    let opened = files::read(path).map_err(|e| format!("{e:#}"))?;
+    *state.loaded.lock().unwrap() = Some(opened.loaded.clone());
+    if let Some(run) = &opened.run {
+        *state.log.lock().unwrap() = Some(run.log.clone());
+    }
+    *state.folder.lock().unwrap() = path.parent().map(Path::to_path_buf);
+    Ok(opened)
 }
 
 fn refuse_while_running(state: &AppState) -> Result<(), String> {
@@ -112,15 +106,27 @@ fn refuse_while_running(state: &AppState) -> Result<(), String> {
     Ok(())
 }
 
-/// Asks for a configuration file and loads it. `None` if no file was chosen.
+/// Asks for a configuration or a run's log and loads it. `None` if no file
+/// was chosen.
 #[tauri::command]
-async fn open_config(app: AppHandle, state: State<'_, AppState>) -> Result<Option<Loaded>, String> {
+async fn open(app: AppHandle, state: State<'_, AppState>) -> Result<Option<Opened>, String> {
     refuse_while_running(&state)?;
-    let dialog = app
+    let last = state.folder.lock().unwrap().clone();
+    let mut dialog = app
         .dialog()
         .file()
-        .set_title("Load configuration")
-        .add_filter("YAML", &["yaml", "yml"]);
+        .set_title("Load a configuration or a run log")
+        .add_filter(
+            "Configurations and run logs",
+            &[files::CONFIGURATION, &[files::LOG]].concat(),
+        );
+    if let Some(folder) = last.filter(|folder| folder.is_dir()).or_else(|| {
+        // The first time, the folder that holds the runs' folder.
+        std::fs::create_dir_all(runs(&app).ok()?).ok()?;
+        documents(&app).ok()
+    }) {
+        dialog = dialog.set_directory(folder);
+    }
     // The dialog blocks until the reader chooses, so keep it off the
     // runtime's worker threads.
     let chosen = tauri::async_runtime::spawn_blocking(move || dialog.blocking_pick_file())
@@ -130,15 +136,34 @@ async fn open_config(app: AppHandle, state: State<'_, AppState>) -> Result<Optio
         return Ok(None);
     };
     let path = chosen.into_path().map_err(|e| e.to_string())?;
-    let loaded = load(&path, &state)?;
+    let opened = load(&path, &state)?;
     update_menu(&app);
-    Ok(Some(loaded))
+    Ok(Some(opened))
 }
 
-/// The configuration loaded now, if any.
+/// The state, for a window that has just opened.
+#[derive(Serialize)]
+struct Current {
+    loaded: Option<Loaded>,
+    run: Option<files::Run>,
+    /// Whether `run` is still going.
+    running: bool,
+}
+
+/// The configuration and the run on screen now, if any.
 #[tauri::command]
-fn current_config(state: State<'_, AppState>) -> Option<Loaded> {
-    state.loaded.lock().unwrap().clone()
+fn current(state: State<'_, AppState>) -> Result<Current, String> {
+    let running = state.running.lock().unwrap().is_some();
+    let log = state.log.lock().unwrap().clone();
+    let run = match log {
+        Some(log) => files::read(&log).map_err(|e| format!("{e:#}"))?.run,
+        None => None,
+    };
+    Ok(Current {
+        loaded: state.loaded.lock().unwrap().clone(),
+        run,
+        running,
+    })
 }
 
 /// Replaces the loaded configuration with `config`, as edited in the
@@ -155,18 +180,42 @@ fn set_config(state: State<'_, AppState>, config: Config) -> Result<(), String> 
 }
 
 /// Replaces the loaded configuration with `config` and writes it to its
-/// file, as YAML. The file's comments are lost.
+/// file, as YAML. The file's comments are lost. A configuration from a
+/// run's log has no file, so this asks for one, which becomes its own.
+/// Returns the configuration as saved, or `None` if no file was chosen.
 #[tauri::command]
-fn save_config(state: State<'_, AppState>, config: Config) -> Result<(), String> {
-    let mut loaded = state.loaded.lock().unwrap();
-    let Some(loaded) = loaded.as_mut() else {
+async fn save_config(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    config: Config,
+) -> Result<Option<Loaded>, String> {
+    let Some(loaded) = state.loaded.lock().unwrap().clone() else {
         return Err("Load a configuration first.".into());
     };
-    let yaml = serde_yaml_ng::to_string(&config).map_err(|e| e.to_string())?;
-    std::fs::write(&loaded.path, yaml)
-        .map_err(|e| format!("Could not write {}: {e}", loaded.path.display()))?;
-    loaded.config = config;
-    Ok(())
+    let path = match loaded.path {
+        Some(path) => path,
+        None => {
+            let mut dialog = app
+                .dialog()
+                .file()
+                .set_title("Save the configuration")
+                .set_file_name(format!("{}.yaml", files::stem(&loaded.file)))
+                .add_filter("Configurations", files::CONFIGURATION);
+            if let Ok(folder) = documents(&app) {
+                dialog = dialog.set_directory(folder);
+            }
+            let chosen = tauri::async_runtime::spawn_blocking(move || dialog.blocking_save_file())
+                .await
+                .map_err(|e| e.to_string())?;
+            match chosen {
+                Some(chosen) => chosen.into_path().map_err(|e| e.to_string())?,
+                None => return Ok(None),
+            }
+        }
+    };
+    let saved = files::save(&path, config).map_err(|e| format!("{e:#}"))?;
+    *state.loaded.lock().unwrap() = Some(saved.clone());
+    Ok(Some(saved))
 }
 
 /// Starts an episode of the loaded configuration, logging to a new file in
@@ -187,12 +236,16 @@ fn run(
     }
     let config = runner::complete(config, models.default_model()).map_err(|e| e.to_string())?;
     let log = log_file(&app).map_err(|e| format!("Could not create the log: {e:#}"))?;
+    let started_log = log.clone();
     let events = app.clone();
     let finished = app.clone();
     let started = runner::start(
         config,
         log.clone(),
         move |event: &Event| {
+            if let Event::Start { .. } = event {
+                *events.state::<AppState>().log.lock().unwrap() = Some(started_log.clone());
+            }
             let _ = events.emit(EVENT, event);
         },
         move |result| {
@@ -299,8 +352,8 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            open_config,
-            current_config,
+            open,
+            current,
             set_config,
             save_config,
             run,
@@ -312,4 +365,30 @@ fn main() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running Free Agent");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_that_cannot_be_loaded_changes_nothing() {
+        let folder = tempfile::tempdir().unwrap();
+        let yaml = folder.path().join("game.yaml");
+        std::fs::write(&yaml, "actors: { a: { kind: asker } }").unwrap();
+        let state = AppState::default();
+        load(&yaml, &state).unwrap();
+
+        let other = tempfile::tempdir().unwrap();
+        let bad = other.path().join("bad.jsonl");
+        std::fs::write(&bad, "{}\n").unwrap();
+        let error = load(&bad, &state).unwrap_err();
+        assert!(error.contains("bad.jsonl"), "{error}");
+        assert_eq!(
+            state.loaded.lock().unwrap().as_ref().unwrap().path,
+            Some(yaml)
+        );
+        assert_eq!(*state.log.lock().unwrap(), None);
+        assert_eq!(state.folder.lock().unwrap().as_deref(), Some(folder.path()));
+    }
 }
