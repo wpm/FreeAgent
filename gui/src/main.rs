@@ -8,6 +8,9 @@
 //! [`Event`] as the log records it, and [`FINISHED`] says the episode has
 //! stopped.
 //!
+//! The configuration and the run on screen come back when the app is opened
+//! again (see [`saved`]). Quitting stops a running episode first.
+//!
 //! Start it with the path of a configuration, or of a run's log, to have
 //! that one loaded at once:
 //! `free-agent-gui apps/adder/adder.yaml`.
@@ -19,20 +22,22 @@ mod files;
 mod kinds;
 mod models;
 mod runner;
+mod saved;
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use anyhow::Context as _;
 use free_agent::{Config, Event};
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem, MenuItemKind, PredefinedMenuItem, Submenu};
-use tauri::{AppHandle, Emitter, Manager, State, Wry};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State, Wry};
 use tauri_plugin_dialog::DialogExt;
 
 use files::{Loaded, Opened};
 use models::Models;
+use saved::Saved;
 
 /// Each event of the running episode, as an [`Event`].
 const EVENT: &str = "episode-event";
@@ -46,6 +51,9 @@ const LOAD: &str = "menu-load";
 const RUN: &str = "menu-run";
 /// The reader chose Settings… from the menu, or pressed its shortcut.
 const SETTINGS: &str = "menu-settings";
+
+/// How long quitting waits for a running episode to stop.
+const PATIENCE: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Serialize)]
 struct Finished {
@@ -64,6 +72,41 @@ struct AppState {
     folder: Mutex<Option<PathBuf>>,
     /// The running episode, if any, until it has finished.
     running: Mutex<Option<runner::Running>>,
+    /// Trouble from before the window opened, for it to show.
+    trouble: Mutex<Option<String>>,
+    /// Where the state is kept between runs of the app. Locked while it is
+    /// written, so the last write has the last change.
+    file: Mutex<Option<PathBuf>>,
+}
+
+impl AppState {
+    /// The state kept in `file` when the app last ran.
+    fn restore(file: PathBuf) -> Self {
+        let (saved, trouble) = Saved::restore(&file);
+        Self {
+            loaded: Mutex::new(saved.configuration),
+            log: Mutex::new(saved.log),
+            folder: Mutex::new(saved.folder),
+            running: Mutex::new(None),
+            trouble: Mutex::new(trouble),
+            file: Mutex::new(Some(file)),
+        }
+    }
+
+    /// Writes the state to its file. Call it after each change, holding
+    /// none of the locks.
+    fn keep(&self) {
+        let file = self.file.lock().unwrap();
+        let Some(file) = file.as_ref() else { return };
+        let saved = Saved {
+            configuration: self.loaded.lock().unwrap().clone(),
+            log: self.log.lock().unwrap().clone(),
+            folder: self.folder.lock().unwrap().clone(),
+        };
+        if let Err(e) = saved.write(file) {
+            eprintln!("{e:#}");
+        }
+    }
 }
 
 /// The menu items that change with the state.
@@ -96,6 +139,7 @@ fn load(path: &Path, state: &AppState) -> Result<Opened, String> {
         *state.log.lock().unwrap() = Some(run.log.clone());
     }
     *state.folder.lock().unwrap() = path.parent().map(Path::to_path_buf);
+    state.keep();
     Ok(opened)
 }
 
@@ -148,22 +192,29 @@ struct Current {
     run: Option<files::Run>,
     /// Whether `run` is still going.
     running: bool,
+    /// What went wrong before the window opened, if anything did.
+    trouble: Option<String>,
 }
 
 /// The configuration and the run on screen now, if any.
 #[tauri::command]
-fn current(state: State<'_, AppState>) -> Result<Current, String> {
+fn current(state: State<'_, AppState>) -> Current {
     let running = state.running.lock().unwrap().is_some();
     let log = state.log.lock().unwrap().clone();
-    let run = match log {
-        Some(log) => files::read(&log).map_err(|e| format!("{e:#}"))?.run,
-        None => None,
-    };
-    Ok(Current {
+    let mut trouble = state.trouble.lock().unwrap().take();
+    let run = log.and_then(|log| match files::read(&log) {
+        Ok(opened) => opened.run,
+        Err(e) => {
+            trouble.get_or_insert(format!("{e:#}"));
+            None
+        }
+    });
+    Current {
         loaded: state.loaded.lock().unwrap().clone(),
         run,
         running,
-    })
+        trouble,
+    }
 }
 
 /// Replaces the loaded configuration with `config`, as edited in the
@@ -173,10 +224,12 @@ fn set_config(state: State<'_, AppState>, config: Config) -> Result<(), String> 
     match state.loaded.lock().unwrap().as_mut() {
         Some(loaded) => {
             loaded.config = config;
-            Ok(())
+            loaded.edited = true;
         }
-        None => Err("Load a configuration first.".into()),
+        None => return Err("Load a configuration first.".into()),
     }
+    state.keep();
+    Ok(())
 }
 
 /// Replaces the loaded configuration with `config` and writes it to its
@@ -215,6 +268,7 @@ async fn save_config(
     };
     let saved = files::save(&path, config).map_err(|e| format!("{e:#}"))?;
     *state.loaded.lock().unwrap() = Some(saved.clone());
+    state.keep();
     Ok(Some(saved))
 }
 
@@ -244,7 +298,9 @@ fn run(
         log.clone(),
         move |event: &Event| {
             if let Event::Start { .. } = event {
-                *events.state::<AppState>().log.lock().unwrap() = Some(started_log.clone());
+                let state = events.state::<AppState>();
+                *state.log.lock().unwrap() = Some(started_log.clone());
+                state.keep();
             }
             let _ = events.emit(EVENT, event);
         },
@@ -340,14 +396,15 @@ fn main() {
                 }
             }
         })
-        .manage(AppState::default())
         .manage(Models::open())
         .setup(|app| {
+            let state = AppState::restore(app.path().app_data_dir()?.join("state.json"));
             if let Some(path) = std::env::args_os().nth(1)
-                && let Err(e) = load(Path::new(&path), &app.state::<AppState>())
+                && let Err(e) = load(Path::new(&path), &state)
             {
-                eprintln!("{e}");
+                *state.trouble.lock().unwrap() = Some(e);
             }
+            app.manage(state);
             update_menu(app.handle());
             Ok(())
         })
@@ -363,8 +420,17 @@ fn main() {
             models::default_model,
             models::set_default_model
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Free Agent");
+        .build(tauri::generate_context!())
+        .expect("error while starting Free Agent")
+        .run(|app, event| {
+            if let RunEvent::Exit = event {
+                // Taken first: the episode's own end needs the lock.
+                let running = app.state::<AppState>().running.lock().unwrap().take();
+                if let Some(running) = running {
+                    running.finish(PATIENCE);
+                }
+            }
+        });
 }
 
 #[cfg(test)]
@@ -390,5 +456,22 @@ mod tests {
         );
         assert_eq!(*state.log.lock().unwrap(), None);
         assert_eq!(state.folder.lock().unwrap().as_deref(), Some(folder.path()));
+    }
+
+    #[test]
+    fn each_change_is_kept() {
+        let folder = tempfile::tempdir().unwrap();
+        let yaml = folder.path().join("game.yaml");
+        std::fs::write(&yaml, "actors: { a: { kind: asker } }").unwrap();
+        let file = folder.path().join("state.json");
+        load(&yaml, &AppState::restore(file.clone())).unwrap();
+
+        let state = AppState::restore(file);
+        assert_eq!(
+            state.loaded.lock().unwrap().as_ref().unwrap().path,
+            Some(yaml)
+        );
+        assert_eq!(state.folder.lock().unwrap().as_deref(), Some(folder.path()));
+        assert_eq!(*state.log.lock().unwrap(), None);
     }
 }

@@ -7,7 +7,9 @@
 
 use std::fs::File;
 use std::path::PathBuf;
+use std::sync::mpsc;
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 use anyhow::Context as _;
 use free_agent::{Config, Environment, Event};
@@ -21,6 +23,8 @@ use crate::kinds::build;
 /// the episode.
 pub struct Running {
     stop: Option<oneshot::Sender<()>>,
+    /// Told once the episode has stopped and its log is complete.
+    stopped: mpsc::Receiver<()>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -28,6 +32,14 @@ impl Running {
     /// Stops the episode, returning at once. `on_finish` still runs.
     pub fn stop(&mut self) {
         self.stop.take();
+    }
+
+    /// Stops the episode and waits until its log is complete, but no longer
+    /// than `patience`. It does not wait for `on_finish`.
+    pub fn finish(mut self, patience: Duration) {
+        self.stop();
+        // An error is the thread gone or too slow: nothing more to wait for.
+        let _ = self.stopped.recv_timeout(patience);
     }
 
     /// Waits for the episode to stop by itself. For tests.
@@ -75,6 +87,7 @@ pub fn start(
 ) -> anyhow::Result<Running> {
     let file = File::create_new(&log).with_context(|| format!("creating {}", log.display()))?;
     let (stop, stopped) = oneshot::channel::<()>();
+    let (done, all_logged) = mpsc::channel();
     let thread = std::thread::Builder::new()
         .name("episode".into())
         .spawn(move || {
@@ -97,11 +110,14 @@ pub fn start(
                         .await
                     })
                 });
+            // Nobody may be waiting.
+            let _ = done.send(());
             on_finish(result);
         })
         .context("starting the episode's thread")?;
     Ok(Running {
         stop: Some(stop),
+        stopped: all_logged,
         thread: Some(thread),
     })
 }
@@ -167,6 +183,30 @@ mod tests {
             serde_json::to_value(&logged.config).unwrap(),
             serde_json::to_value(&config).unwrap()
         );
+    }
+
+    #[test]
+    fn finishing_an_episode_completes_its_log() {
+        // An actor with nothing to do: the episode ends only when stopped.
+        let config = Config::from_yaml("actors: { a: { kind: adder } }").unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let log = folder.path().join("run.jsonl");
+        // As when the app quits, reporting the end never gets anywhere.
+        let (_hold, held) = mpsc::channel::<()>();
+        let running = start(
+            config,
+            log.clone(),
+            |_| {},
+            move |_| {
+                let _ = held.recv();
+            },
+        )
+        .unwrap();
+        running.finish(Duration::from_secs(60));
+        assert!(matches!(
+            LoggedRun::load(&log).unwrap().events[..],
+            [Event::Start { .. }, Event::Stop { by: None }]
+        ));
     }
 
     #[test]

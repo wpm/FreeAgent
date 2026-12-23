@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, bail};
 use free_agent::{Config, Event, LoggedRun};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// The extensions of configuration files.
 pub const CONFIGURATION: &[&str] = &["yaml", "yml"];
@@ -13,15 +13,16 @@ pub const CONFIGURATION: &[&str] = &["yaml", "yml"];
 pub const LOG: &str = "jsonl";
 
 /// The configuration the app runs, and the file it came from.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Loaded {
     /// The file's name, for showing.
     pub file: String,
     /// The configuration's own YAML file, for saving it. `None` when it
     /// came from a run's log, which must not be written over.
-    #[serde(skip)]
     pub path: Option<PathBuf>,
     pub config: Config,
+    /// Whether the configuration has edits its file lacks.
+    pub edited: bool,
 }
 
 /// A run read from its log.
@@ -72,6 +73,7 @@ pub fn save(path: &Path, config: Config) -> anyhow::Result<Loaded> {
         file: name(path),
         path: Some(path.to_path_buf()),
         config,
+        edited: false,
     })
 }
 
@@ -83,6 +85,7 @@ pub fn read(path: &Path) -> anyhow::Result<Opened> {
             file: name(path),
             path: Some(path.to_path_buf()),
             config: Config::load(path)?,
+            edited: false,
         };
         Ok(Opened { loaded, run: None })
     } else if has_extension(path, &[LOG]) {
@@ -92,6 +95,7 @@ pub fn read(path: &Path) -> anyhow::Result<Opened> {
                 file: name(path),
                 path: None,
                 config,
+                edited: false,
             },
             run: Some(Run {
                 log: path.to_path_buf(),
