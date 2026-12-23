@@ -5,42 +5,28 @@
 
 use anyhow::bail;
 use free_agent::{Actor, ActorSpec};
-use model_discovery::ModelSpec;
-
-/// Builds an actor, given the app's default model for actors whose
-/// settings and defaults name none.
-type Build = fn(&ActorSpec, Option<&ModelSpec>) -> anyhow::Result<Box<dyn Actor>>;
 
 /// An app's kinds of actor, and how to build one.
 struct App {
     kinds: &'static [&'static str],
-    build: Build,
+    build: fn(&ActorSpec) -> anyhow::Result<Box<dyn Actor>>,
 }
 
 const APPS: &[App] = &[
     App {
         kinds: free_agent_adder::KINDS,
-        build: |spec, _| free_agent_adder::build(spec),
+        build: free_agent_adder::build,
     },
     App {
         kinds: free_agent_twenty_questions::KINDS,
-        build: |spec, model| {
-            free_agent_twenty_questions::kind()
-                .default_model(model.cloned())
-                .build(spec)
-        },
+        build: free_agent_twenty_questions::build,
     },
 ];
 
 /// Builds the actor `spec` describes, whichever app its kind comes from.
-/// An actor that calls a model and names none, in its settings or in the
-/// configuration's defaults, uses `default_model`.
-pub fn build(
-    spec: &ActorSpec,
-    default_model: Option<&ModelSpec>,
-) -> anyhow::Result<Box<dyn Actor>> {
+pub fn build(spec: &ActorSpec) -> anyhow::Result<Box<dyn Actor>> {
     match APPS.iter().find(|app| app.kinds.contains(&spec.kind)) {
-        Some(app) => (app.build)(spec, default_model),
+        Some(app) => (app.build)(spec),
         None => bail!("no kind of actor is called {:?}", spec.kind),
     }
 }
@@ -49,7 +35,7 @@ pub fn build(
 mod tests {
     use std::collections::HashSet;
 
-    use model_discovery::Endpoint;
+    use free_agent::Config;
 
     use super::*;
 
@@ -61,41 +47,25 @@ mod tests {
         }
     }
 
-    fn spec<'a>(kind: &'a str, config: &'a free_agent::Config) -> ActorSpec<'a> {
-        ActorSpec {
-            name: "a",
-            kind,
-            settings: Default::default(),
-            config,
-        }
-    }
-
-    /// A model on an endpoint that needs no key, so building looks up
-    /// nothing in the keychain.
-    fn local() -> ModelSpec {
-        ModelSpec {
-            endpoint: Endpoint::new("http://localhost:11434/v1", None),
-            model: "m".into(),
-        }
-    }
-
     #[test]
     fn builds_every_kind_and_refuses_others() {
-        let config = free_agent::Config::default();
+        // The model's endpoint needs no key, so building looks up nothing
+        // in the keychain.
+        let config = Config::from_yaml(
+            "defaults: { model: { endpoint: { base_url: http://localhost:11434/v1 }, model: m } }\nactors: {}",
+        )
+        .unwrap();
+        let build = |kind| {
+            build(&ActorSpec {
+                name: "a",
+                kind,
+                settings: config.defaults.clone(),
+                config: &config,
+            })
+        };
         for kind in APPS.iter().flat_map(|app| app.kinds) {
-            assert!(
-                build(&spec(kind, &config), Some(&local())).is_ok(),
-                "{kind}"
-            );
+            assert!(build(kind).is_ok(), "{kind}");
         }
-        assert!(build(&spec("nope", &config), Some(&local())).is_err());
-    }
-
-    #[test]
-    fn the_default_model_is_the_last_resort() {
-        let config = free_agent::Config::default();
-        let llm = spec(free_agent::llm::KIND, &config);
-        assert!(build(&llm, None).is_err());
-        assert!(build(&llm, Some(&local())).is_ok());
+        assert!(build("nope").is_err());
     }
 }

@@ -5,11 +5,14 @@
 //! runtime, exactly as the CLI runs it. The window hears about it through
 //! callbacks.
 
-use std::io::Write;
+use std::fs::File;
+use std::path::PathBuf;
 use std::thread::JoinHandle;
 
+use anyhow::Context as _;
 use free_agent::{Config, Environment, Event};
 use model_discovery::ModelSpec;
+use serde_json::Value;
 use tokio::sync::oneshot;
 
 use crate::kinds::build;
@@ -44,17 +47,33 @@ impl Drop for Running {
     }
 }
 
-/// Starts an episode of `config` that logs to `log`. Actors that name no
-/// model, nor find one in the defaults, use `default_model`. `on_event`
-/// sees every event as it happens; `on_finish` gets the run's result once
-/// it has stopped and its log is flushed.
+/// `config`, complete enough to run on its own: when its defaults name no
+/// model, they name `default_model`.
+pub fn complete(
+    mut config: Config,
+    default_model: Option<ModelSpec>,
+) -> serde_json::Result<Config> {
+    if let Some(model) = default_model
+        && config.defaults.get("model").is_none_or(Value::is_null)
+    {
+        config
+            .defaults
+            .insert("model".into(), serde_json::to_value(model)?);
+    }
+    Ok(config)
+}
+
+/// Starts an episode of `config` that logs to a new file at `log`.
+/// `on_event` sees every event as it happens; `on_finish` gets the run's
+/// result once it has stopped and its log is complete. An episode whose
+/// actors cannot be built leaves no log file.
 pub fn start(
     config: Config,
-    default_model: Option<ModelSpec>,
-    log: impl Write + Send + 'static,
+    log: PathBuf,
     on_event: impl Fn(&Event) + Send + 'static,
     on_finish: impl FnOnce(anyhow::Result<()>) + Send + 'static,
-) -> std::io::Result<Running> {
+) -> anyhow::Result<Running> {
+    let file = File::create_new(&log).with_context(|| format!("creating {}", log.display()))?;
     let (stop, stopped) = oneshot::channel::<()>();
     let thread = std::thread::Builder::new()
         .name("episode".into())
@@ -65,11 +84,11 @@ pub fn start(
                 .map_err(anyhow::Error::from)
                 .and_then(|runtime| {
                     runtime.block_on(async {
-                        let mut env = Environment::from_config(
-                            &config,
-                            |spec| build(spec, default_model.as_ref()),
-                            log,
-                        )?;
+                        let mut env =
+                            Environment::from_config(&config, build, file).inspect_err(|_| {
+                                // Nothing ran, so there is nothing to keep.
+                                let _ = std::fs::remove_file(&log);
+                            })?;
                         env.observe(on_event);
                         env.start(async {
                             // A stop, or the sender dropped, ends the run.
@@ -79,7 +98,8 @@ pub fn start(
                     })
                 });
             on_finish(result);
-        })?;
+        })
+        .context("starting the episode's thread")?;
     Ok(Running {
         stop: Some(stop),
         thread: Some(thread),
@@ -90,6 +110,9 @@ pub fn start(
 mod tests {
     use std::sync::{Arc, Mutex};
 
+    use free_agent::LoggedRun;
+    use model_discovery::Endpoint;
+
     use super::*;
 
     const ARITHMETIC: &str = include_str!("../../apps/adder/adder.yaml");
@@ -99,18 +122,14 @@ mod tests {
         let config = Config::from_yaml(ARITHMETIC).unwrap();
         let shown = Arc::new(Mutex::new(Vec::new()));
         let finished = Arc::new(Mutex::new(None));
-        let log = tempfile::NamedTempFile::new().unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let log = folder.path().join("run.jsonl");
         let running = start(
-            config,
-            None,
-            log.reopen().unwrap(),
+            config.clone(),
+            log.clone(),
             {
                 let shown = shown.clone();
-                move |event| {
-                    if let Event::Send { message, .. } = event {
-                        shown.lock().unwrap().push(message.to_string());
-                    }
-                }
+                move |event| shown.lock().unwrap().push(event.clone())
             },
             {
                 let finished = finished.clone();
@@ -120,8 +139,16 @@ mod tests {
         .unwrap();
         running.join();
 
+        let shown = shown.lock().unwrap();
+        let sent: Vec<String> = shown
+            .iter()
+            .filter_map(|event| match event {
+                Event::Send { message, .. } => Some(message.to_string()),
+                _ => None,
+            })
+            .collect();
         assert_eq!(
-            *shown.lock().unwrap(),
+            sent,
             [
                 r#"asker (thought): {"to":"adder","numbers":[2,3]}"#,
                 "asker → adder: [2,3]",
@@ -129,13 +156,57 @@ mod tests {
             ]
         );
         assert_eq!(*finished.lock().unwrap(), Some(true));
-        let written = std::fs::read_to_string(log.path()).unwrap();
-        assert!(
-            written
-                .lines()
-                .last()
-                .unwrap()
-                .contains(r#""event":"stop""#)
+
+        // The log holds what the window was told, and the configuration.
+        let logged = LoggedRun::load(&log).unwrap();
+        assert_eq!(
+            serde_json::to_value(&logged.events).unwrap(),
+            serde_json::to_value(&*shown).unwrap()
         );
+        assert_eq!(
+            serde_json::to_value(&logged.config).unwrap(),
+            serde_json::to_value(&config).unwrap()
+        );
+    }
+
+    #[test]
+    fn an_episode_that_cannot_be_built_leaves_no_log() {
+        let config = Config::from_yaml("actors: { a: { kind: nope } }").unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let log = folder.path().join("run.jsonl");
+        let error = Arc::new(Mutex::new(None));
+        let running = start(config, log.clone(), |_| {}, {
+            let error = error.clone();
+            move |result| *error.lock().unwrap() = result.err()
+        })
+        .unwrap();
+        running.join();
+        let error = format!("{:#}", error.lock().unwrap().take().unwrap());
+        assert!(error.contains("nope"), "{error}");
+        assert!(!log.exists());
+    }
+
+    #[test]
+    fn the_default_model_is_the_last_resort() {
+        let model = |name: &str| ModelSpec {
+            endpoint: Endpoint::new("http://localhost:11434/v1", None),
+            model: name.into(),
+        };
+        let named = |yaml: &str| {
+            let config = Config::from_yaml(yaml).unwrap();
+            let config = complete(config, Some(model("default"))).unwrap();
+            config.settings("a").unwrap()["model"]["model"].clone()
+        };
+        assert_eq!(named("actors: { a: { kind: llm } }"), "default");
+        assert_eq!(
+            named("defaults: { model: { model: d } }\nactors: { a: { kind: llm } }"),
+            "d"
+        );
+        assert_eq!(
+            named("actors: { a: { kind: llm, model: { model: own } } }"),
+            "own"
+        );
+        let config = Config::from_yaml("actors: { a: { kind: llm } }").unwrap();
+        assert!(complete(config, None).unwrap().defaults.is_empty());
     }
 }

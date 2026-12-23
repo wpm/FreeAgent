@@ -107,19 +107,16 @@ pub struct LlmSettings {
     pub max_tokens: Option<u32>,
 }
 
-/// Builds `llm` actors: the tools they may name, and the model to use when
-/// neither an actor nor the defaults name one.
+/// Builds `llm` actors, from the tools they may name.
 #[derive(Clone)]
 pub struct Kind {
     tools: BTreeMap<String, MakeTool>,
-    default_model: Option<ModelSpec>,
 }
 
 impl Default for Kind {
     fn default() -> Self {
         Kind {
             tools: tool::builtin(),
-            default_model: None,
         }
     }
 }
@@ -134,14 +131,6 @@ impl Kind {
     #[must_use]
     pub fn tool(mut self, name: &str, make: MakeTool) -> Self {
         self.tools.insert(name.to_owned(), make);
-        self
-    }
-
-    /// The model for actors whose settings name none, such as the desktop
-    /// app's default model.
-    #[must_use]
-    pub fn default_model(mut self, model: Option<ModelSpec>) -> Self {
-        self.default_model = model;
         self
     }
 
@@ -228,16 +217,12 @@ impl Kind {
     }
 
     fn model(&self, spec: &ActorSpec, settings: &LlmSettings) -> anyhow::Result<ModelSpec> {
-        settings
-            .model
-            .clone()
-            .or_else(|| self.default_model.clone())
-            .ok_or_else(|| {
-                anyhow::anyhow!(
-                    "{:?} has no model: give it one, or put one in defaults:",
-                    spec.name
-                )
-            })
+        settings.model.clone().with_context(|| {
+            format!(
+                "{:?} has no model: give it one, or put one in defaults:",
+                spec.name
+            )
+        })
     }
 }
 

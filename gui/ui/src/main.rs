@@ -39,7 +39,7 @@ pub struct Loaded {
 #[derive(Deserialize)]
 struct Finished {
     error: Option<String>,
-    log: String,
+    log: Option<String>,
 }
 
 /// The name of the transcript entries that are the app's, not an actor's.
@@ -152,7 +152,7 @@ fn App() -> impl IntoView {
                 Event::Error { actor, id, error } => {
                     notice(format!("**{actor} failed handling {id}:** {error}"))
                 }
-                Event::Start | Event::Deliver { .. } | Event::Timer { .. } => {}
+                Event::Start { .. } | Event::Deliver { .. } | Event::Timer { .. } => {}
             })
             .await;
             tauri::listen("open-properties", move |()| show_properties.set(true)).await;
@@ -161,7 +161,9 @@ fn App() -> impl IntoView {
                 if let Some(error) = finished.error {
                     notice(format!("**The episode failed:** {error}"));
                 }
-                notice(format!("*Log: `{}`*", finished.log));
+                if let Some(log) = finished.log {
+                    notice(format!("*Log: `{log}`*"));
+                }
             })
             .await;
         });

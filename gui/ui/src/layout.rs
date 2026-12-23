@@ -270,7 +270,7 @@ actors:
         assert_eq!(announcement(&log(json!({ "announce": 3 }))), None);
         assert_eq!(announcement(&log(json!({ "tool_call": {} }))), None);
         assert_eq!(announcement(&log(json!("announce"))), None);
-        assert_eq!(announcement(&Event::Start), None);
+        assert_eq!(announcement(&Event::Start { config: None }), None);
     }
 
     #[test]
