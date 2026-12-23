@@ -26,7 +26,7 @@ pub struct Running {
 
 impl Running {
     /// Stops the episode, returning at once. `on_finish` still runs.
-    pub fn stop(mut self) {
+    pub fn stop(&mut self) {
         self.stop.take();
     }
 

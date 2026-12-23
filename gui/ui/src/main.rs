@@ -6,6 +6,7 @@
 //! page asks it for things by command and hears what happens by event (see
 //! [`tauri`]).
 
+mod icons;
 mod layout;
 mod picker;
 mod properties;
@@ -17,6 +18,7 @@ use leptos::task::spawn_local;
 use leptos_rich_chat::{Look, Names, Position, RichChatStyle, Transcript};
 use serde::Deserialize;
 
+use icons::IconButton;
 use layout::{PALETTE, Side, announcement, placements};
 use picker::{Catalog, ModelSpec};
 use properties::{Properties, Settings};
@@ -92,8 +94,7 @@ fn App() -> impl IntoView {
     let catalog = Catalog::new();
     provide_context(catalog);
 
-    // The desktop app's Settings… menu item (Cmd+, or Ctrl+,) opens the
-    // properties; Escape closes them, wherever the focus is.
+    // Escape closes the settings, wherever the focus is.
     let escape = window_event_listener(leptos::ev::keydown, move |ev| {
         if ev.key() == "Escape" {
             show_properties.set(false);
@@ -155,7 +156,6 @@ fn App() -> impl IntoView {
                 Event::Start { .. } | Event::Deliver { .. } | Event::Timer { .. } => {}
             })
             .await;
-            tauri::listen("open-properties", move |()| show_properties.set(true)).await;
             tauri::listen("episode-finished", move |finished: Finished| {
                 running.set(false);
                 if let Some(error) = finished.error {
@@ -174,7 +174,11 @@ fn App() -> impl IntoView {
         ));
     }
 
-    let open = move |_| {
+    let can_load = move || !running.get();
+    let load = move || {
+        if !can_load() {
+            return;
+        }
         spawn_local(async move {
             match tauri::invoke::<Option<Loaded>>("open_config").await {
                 Ok(Some(opened)) => {
@@ -187,7 +191,7 @@ fn App() -> impl IntoView {
         });
     };
 
-    let run = move |_| {
+    let run = move || {
         transcript.set(Vec::new());
         running.set(true);
         spawn_local(async move {
@@ -198,19 +202,35 @@ fn App() -> impl IntoView {
         });
     };
 
-    let stop_episode = move |_| {
+    let stop_episode = move || {
         spawn_local(async move {
             let _ = tauri::invoke::<()>("stop").await;
         });
     };
 
-    let can_run = move || loaded.with(Option::is_some) && !running.get();
+    let can_run = move || loaded.with(Option::is_some) || running.get();
+    let run_or_stop = move || {
+        if running.get() {
+            stop_episode();
+        } else if can_run() {
+            run();
+        }
+    };
+
+    // Each menu item does what its button does.
+    if tauri::available() {
+        spawn_local(async move {
+            // Untracked: these run outside any reactive owner.
+            tauri::listen("menu-load", move |()| untrack(load)).await;
+            tauri::listen("menu-run", move |()| untrack(run_or_stop)).await;
+            tauri::listen("menu-settings", move |()| show_properties.set(true)).await;
+        });
+    }
 
     view! {
         <RichChatStyle names=names />
         <div class="app">
             <header class="toolbar">
-                <button on:click=open>"Load configuration…"</button>
                 <span class="config-name">
                     {move || match loaded.get() {
                         Some(l) => l.file,
@@ -218,36 +238,36 @@ fn App() -> impl IntoView {
                     }}
                 </span>
                 <span class="spacer"></span>
-                <Show
-                    when=move || running.get()
-                    fallback=move || {
-                        view! {
-                            <button
-                                on:click=run
-                                disabled=move || !can_run()
-                                title=move || {
-                                    if loaded.with(Option::is_none) {
-                                        "Load a configuration first"
-                                    } else {
-                                        "Run an episode"
-                                    }
-                                }
-                            >
-                                "Run"
-                            </button>
+                <IconButton
+                    icon=icons::LOAD
+                    label="Load"
+                    tooltip=Signal::derive(move || {
+                        if can_load() { "Load a configuration" } else { "Stop the run to load" }
+                    })
+                    disabled=Signal::derive(move || !can_load())
+                    on_click=load
+                />
+                <IconButton
+                    icon=Signal::derive(move || if running.get() { icons::STOP } else { icons::RUN })
+                    label=Signal::derive(move || if running.get() { "Stop" } else { "Run" })
+                    tooltip=Signal::derive(move || {
+                        if running.get() {
+                            "Stop the run"
+                        } else if can_run() {
+                            "Run the configuration"
+                        } else {
+                            "Load a configuration first"
                         }
-                    }
-                >
-                    <button on:click=stop_episode>"Stop"</button>
-                </Show>
-                <button
-                    class="icon"
-                    title="Properties"
-                    aria-label="Properties"
-                    on:click=move |_| show_properties.set(true)
-                >
-                    "⚙"
-                </button>
+                    })
+                    disabled=Signal::derive(move || !can_run())
+                    on_click=run_or_stop
+                />
+                <IconButton
+                    icon=icons::SETTINGS
+                    label="Settings"
+                    tooltip="Settings"
+                    on_click=move || show_properties.set(true)
+                />
             </header>
             {move || load_error.get().map(|e| view! { <p class="error">{e}</p> })}
             <main class="chat">
