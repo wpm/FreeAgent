@@ -6,6 +6,12 @@
 //! it checks that every message was classified, numbers the questions,
 //! announces them, decides a win by the name, blocks replies that give
 //! the name away, and ends the game.
+//!
+//! A win is the code's to decide. A plain guess of the object's name put
+//! to the host wins whatever the model answers, and a guess the model
+//! calls right does not win unless it holds the name. A guess that names
+//! the object before time runs out still wins if the host's model is only
+//! then judging it: the game waits for that, up to [`GRACE`].
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -25,8 +31,15 @@ pub const QUESTIONS: u32 = 20;
 /// How long a game may take, unless the host's settings say otherwise.
 pub const TIME_LIMIT: Duration = Duration::from_secs(15 * 60);
 
+/// How long past the time limit the host's model has to judge messages
+/// that named the object before it.
+pub const GRACE: Duration = Duration::from_secs(30);
+
 /// The thought that ends the game when its time is up.
 const TIME_UP: &str = "time up";
+
+/// The thought that ends the game when [`GRACE`] has passed too.
+const GRACE_OVER: &str = "grace over";
 
 /// The host's settings that `classify` reads.
 #[derive(Debug, Deserialize)]
@@ -116,6 +129,9 @@ struct Game {
     classified: BTreeSet<String>,
     /// How many questions have been put, guesses included.
     asked: u32,
+    /// Whether the time limit has passed. Only the messages still pending
+    /// can win then, and nothing more is heard.
+    time_up: bool,
     over: bool,
 }
 
@@ -198,6 +214,17 @@ impl Classify {
         Ok(())
     }
 
+    /// Ends the game for want of time, which wins it for the host.
+    fn end_time_up(&self, tc: &ToolContext<'_>) -> anyhow::Result<()> {
+        let secret = self.game.borrow().secret.clone().unwrap_or_default();
+        self.end(
+            tc,
+            &format!("Time's up, so I win. It was {secret}."),
+            format!("Time's up: the host wins. It was {secret}"),
+            "time_up",
+        )
+    }
+
     /// Acts on one classification of a message that said `said`.
     fn judge(&self, tc: &ToolContext<'_>, c: &Classification, said: &str) -> anyhow::Result<()> {
         if !c.addressed_to_host || c.kind == Kind::Chatter || self.game.borrow().over {
@@ -213,8 +240,13 @@ impl Classify {
         let left = limit.saturating_sub(n);
         let asker = c.message.split('/').next().unwrap_or_default();
         let mut answer = c.answer.unwrap_or(Answer::No);
-        if c.kind == Kind::Guess && answer == Answer::Yes {
-            if words::names(&secret, said) {
+        let granted = c.kind == Kind::Guess && answer == Answer::Yes;
+        let plain = words::guesses(&secret, said);
+        if granted || plain {
+            if plain || words::names(&secret, said) {
+                if !granted {
+                    tc.log(json!({ "overruled": c.message, "said": said }));
+                }
                 let line = format!("Question {n}: Yes! It was {secret}. You got it in {n}.");
                 return self.end(
                     tc,
@@ -346,10 +378,10 @@ impl Tool for Classify {
             Value::String(text) => text.clone(),
             other => other.to_string(),
         };
-        self.game
-            .borrow_mut()
-            .pending
-            .push((message.id.clone(), text));
+        let mut game = self.game.borrow_mut();
+        if !game.time_up {
+            game.pending.push((message.id.clone(), text));
+        }
     }
 
     async fn call(&self, arguments: Value, tc: &ToolContext<'_>) -> anyhow::Result<ToolResult> {
@@ -379,6 +411,8 @@ impl Tool for Classify {
             let Some(said) = said else {
                 let reason = if self.game.borrow().classified.contains(&c.message) {
                     "classified already"
+                } else if self.game.borrow().time_up {
+                    "time is up"
                 } else {
                     "no such message"
                 };
@@ -387,6 +421,13 @@ impl Tool for Classify {
             };
             tc.log(json!({ "classification": c }));
             self.judge(tc, c, &said)?;
+        }
+        let out_of_time = {
+            let game = self.game.borrow();
+            game.time_up && game.pending.is_empty() && !game.over
+        };
+        if out_of_time {
+            self.end_time_up(tc)?;
         }
         let game = self.game.borrow();
         if game.over {
@@ -407,14 +448,26 @@ impl Tool for Classify {
     }
 
     async fn thought(&self, data: Value, tc: &ToolContext<'_>) -> anyhow::Result<()> {
-        if data == TIME_UP && !self.game.borrow().over {
-            let secret = self.game.borrow().secret.clone().unwrap_or_default();
-            self.end(
-                tc,
-                &format!("Time's up, so I win. It was {secret}."),
-                format!("Time's up: the host wins. It was {secret}"),
-                "time_up",
-            )?;
+        if self.game.borrow().over {
+            return Ok(());
+        }
+        if data == GRACE_OVER {
+            return self.end_time_up(tc);
+        }
+        if data == TIME_UP {
+            let waiting: Vec<String> = {
+                let mut game = self.game.borrow_mut();
+                let secret = game.secret.clone().unwrap_or_default();
+                game.time_up = true;
+                game.pending.retain(|(_, said)| words::names(&secret, said));
+                game.pending.iter().map(|(id, _)| id.clone()).collect()
+            };
+            if waiting.is_empty() {
+                return self.end_time_up(tc);
+            }
+            // The object was named in time: its judgement is on the way.
+            tc.log(json!({ "time_up_waits_for": waiting }));
+            tc.think_after(GRACE, GRACE_OVER)?;
         }
         Ok(())
     }

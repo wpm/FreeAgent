@@ -12,20 +12,26 @@ flowchart TB
     AL["lib: its kinds of actor"]
     CLI["bin adder (CLI)"]
   end
+  subgraph twenty["apps/twenty-questions: free-agent-twenty-questions"]
+    TL["lib: the llm kind with the classify tool"]
+    TCLI["bin twenty-questions (CLI)"]
+  end
   GUI["gui: free-agent-gui (Tauri back end)"]
   UI["gui/ui: free-agent-gui-ui (Leptos, wasm32)"]
   CORE["core: free-agent (actors, environment, log)"]
   TYPES["types: free-agent-types (Message, Event, Config)"]
   MD["model-discovery (endpoints, model catalog, keys)"]
   CLI --> AL --> CORE --> TYPES
+  TCLI --> TL --> CORE
   CORE --> MD
   GUI --> AL
+  GUI --> TL
   GUI --> CORE
   UI --> TYPES
   GUI -. hosts .-> UI
 ```
 
-- **`core/`** is the library, `free-agent`: actors, the environment that runs them, and the JSONL log. Its `models` module holds Free Agent's settings for `model-discovery`.
+- **`core/`** is the library, `free-agent`: actors, the environment that runs them, and the JSONL log. Its `llm` module is an actor that is a prompt and acts through tools. Its `models` module holds Free Agent's settings for `model-discovery`.
 - **`model-discovery/`** finds the models OpenAI-compatible endpoints offer and remembers the user's choice. It knows nothing of Free Agent and is meant to be released on its own.
 - **`types/`** is `free-agent-types`, the data the core shares with the front end. It builds for wasm32; the core is native only and re-exports it.
 - **`apps/<app>/`** is one app, its own crate: its kinds of actor (`KINDS` and `build`) and its own CLI. Its configuration files live beside it. Apps share no CLI code yet; that may be factored out once there are more of them.
@@ -38,6 +44,26 @@ cargo run -p free-agent-adder -- run apps/adder/adder.yaml
 ```
 
 The actor `asker` starts with one thought: ask `adder` for the sum of `[2, 3]`. It sends `[2, 3]`, `adder` answers `5`, and `asker` stops the run. The JSONL log goes to standard output, or to a file with `--log run.jsonl`.
+
+### Twenty Questions
+
+A host has an object in mind, and the players work together to find it. They have twenty yes-or-no questions, guesses included, and a time limit (15 minutes unless the host's `time_limit` says otherwise). If nobody names the object by then, the host wins.
+
+```sh
+cargo run -p free-agent-twenty-questions -- apps/twenty-questions/three-players.yaml --log game.jsonl
+cargo run -p free-agent-twenty-questions -- score game.jsonl
+```
+
+It needs an Anthropic API key, `ANTHROPIC_API_KEY`, in the keychain or the environment. `one-player.yaml` is a game with a single player. The log is the only output; `score` sums up a game from it.
+
+Everybody is the same `llm` kind of actor, with different prompts and tools. There are no turns or pacing rules in code: taking turns and cooperating is the job of the players' prompts. The rules of the game are the code of the host's one tool, `classify`:
+
+- The host's model says what each message is (a question or guess put to the host, or chatter) and answers it. The code counts the questions and says the answers.
+- A plain guess of the object's name put to the host ("Host: is it a teapot?") wins, whatever the host's model answers. A guess the model calls right does not win unless it holds the name.
+- A reply that gives the name away is cut to "Yes." or "No."
+- A guess put before time runs out still counts if the host is only then judging it. The game waits up to 30 seconds for that.
+
+The host's `secret` setting names the object; without it, the host's model picks one.
 
 ### On the desktop
 
@@ -56,7 +82,7 @@ On Linux, Tauri needs WebKitGTK and friends first: see [Tauri's prerequisites](h
 
 Load a configuration (any app's, such as the YAML file above), or pass its path to the app as its one argument, then press **Run**. Run stays disabled until a configuration is loaded. The actors run natively, on a thread of their own, exactly as in the CLI, and each episode writes its JSONL log to the app's log folder (the transcript ends with its path). Colors come from a fixed palette (primary colors first), so a configuration looks the same every run. An actor's optional `display: { color, side }` setting decides its look: a `color` that names a palette color (`red`, `blue`, `yellow`, `green`, `orange`, `purple`, `teal`, `pink`, `brown`, `slate`) is that actor's, any other `color` key is shared by the actors that give it, an actor with none has its own, and `side` (`left`, `right` or `center`) puts its balloons there. Actors without a `side` alternate left and right in name order. Every balloon shows the speaker's name. A `log` event whose data has an `announce` string, a change in a game, is a centered balloon in a neutral color.
 
-The ⚙ button, or **Settings…** in the menu (Cmd+, on macOS, Ctrl+, elsewhere), opens the properties. **General** holds the **Default model**, chosen from model discovery's endpoints and their models and kept as its most recent choice in Free Agent's `models.yaml`. An actor uses the model in its settings, then the one in `defaults:`, then the default model. Once a configuration is loaded, **Configuration** has a model picker and a temperature field for `defaults:` and for each actor. Edits apply to the next run, and **Save** writes the configuration back to its file (its comments are lost). Model lists come from the cached catalog at once, and stale ones are fetched in the background.
+The ⚙ button, or **Settings…** in the menu (Cmd+, on macOS, Ctrl+, elsewhere), opens the properties. **General** holds the **Default model**, chosen from model discovery's endpoints and their models and kept as its most recent choice in Free Agent's `models.yaml`. An actor uses the model in its settings, then the one in `defaults:`, then the default model. Once a configuration is loaded, **Configuration** has a model picker and a temperature field for `defaults:` and for each actor, in the file's order. Edits apply to the next run, and **Save** writes the configuration back to its file (its comments are lost). Model lists come from the cached catalog at once, and stale ones are fetched in the background.
 
 ```mermaid
 flowchart LR
@@ -133,6 +159,8 @@ actors:
     kind: adder
 ```
 
+`defaults:` holds settings every actor shares, and `prompts:` holds named text that `llm` actors build their prompts from. [three-players.yaml](apps/twenty-questions/three-players.yaml) uses both.
+
 ## Log
 
 One JSON object per line, each with `time`, `run` (a UUID per run) and `event`:
@@ -140,7 +168,8 @@ One JSON object per line, each with `time`, `run` (a UUID per run) and `event`:
 | event | fields |
 |---|---|
 | `start` | |
-| `send` | `message` |
+| `send` | `message`, `recipients` |
+| `timer` | `actor`, `delay_ms`, `payload` |
 | `deliver` | `actor`, `id` |
 | `log` | `actor`, `data` |
 | `error` | `actor`, `id`, `error` |

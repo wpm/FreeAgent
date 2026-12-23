@@ -133,6 +133,26 @@ impl Tool for Alarm {
     }
 }
 
+/// A tool that takes two seconds, and always asks for another call.
+struct Fussy;
+
+#[async_trait(?Send)]
+impl Tool for Fussy {
+    fn name(&self) -> &str {
+        "fussy"
+    }
+    fn description(&self) -> String {
+        "Never satisfied.".into()
+    }
+    fn parameters(&self) -> Value {
+        json!({ "type": "object" })
+    }
+    async fn call(&self, _: Value, _: &ToolContext<'_>) -> anyhow::Result<ToolResult> {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        Ok(ToolResult::again("Again."))
+    }
+}
+
 /// A log the test can read back.
 #[derive(Clone, Default)]
 struct Log(Rc<RefCell<Vec<u8>>>);
@@ -177,7 +197,9 @@ fn run(
     let config = Config::from_yaml(yaml).unwrap();
     let heard = Rc::new(RefCell::new(Vec::new()));
     let log = Log::default();
-    let kind = Kind::new().tool("alarm", |_| Ok(Box::new(Alarm)));
+    let kind = Kind::new()
+        .tool("alarm", |_| Ok(Box::new(Alarm)))
+        .tool("fussy", |_| Ok(Box::new(Fussy)));
     let env = Environment::from_config(
         &config,
         |spec: &ActorSpec| -> anyhow::Result<Box<dyn Actor>> {
@@ -322,6 +344,33 @@ async fn messages_during_a_call_are_coalesced_and_the_stale_draft_reconsidered()
     assert_eq!(
         reconsider["reconsider"]["draft"]["tool_calls"][0]["arguments"]["text"],
         "draft"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_message_heard_as_the_actor_gives_up_on_its_tools_is_not_lost() {
+    // Each round takes a second for the model and two for the tool, so the
+    // last call before giving up runs from 16s to 18s. b speaks during it.
+    let a = Scripted::default();
+    for _ in 0..=MAX_CALLS_AGAIN {
+        a.calls(1, "fussy", json!({}));
+    }
+    let yaml = format!(
+        "actors:
+  a: {{ kind: llm, tools: [fussy, wait], model: {MODEL}, thoughts: [go] }}
+  b: {{ kind: ear, thoughts: [{{ at: 17, say: hello }}] }}"
+    );
+    let (run, done) = run(&yaml, &BTreeMap::from([("a", a.clone())]));
+    done.await.unwrap();
+
+    assert!(run.log.notes().iter().any(|n| n.get("gave_up").is_some()));
+    let asked = a.asked();
+    assert_eq!(asked.len(), MAX_CALLS_AGAIN + 2);
+    assert_eq!(
+        asked.last().unwrap().turns.last().unwrap(),
+        &Turn::User {
+            content: "[b, b/3] hello".into()
+        }
     );
 }
 

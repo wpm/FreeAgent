@@ -100,7 +100,8 @@ impl ModelInfo {
     }
 
     /// Everything the provider says about the model beyond its id, as
-    /// YAML for people to read: empty when it says nothing more.
+    /// YAML for people to read, sorted by field: empty when it says nothing
+    /// more.
     ///
     /// # Panics
     ///
@@ -109,7 +110,8 @@ impl ModelInfo {
         if self.extra.is_empty() {
             String::new()
         } else {
-            serde_yaml_ng::to_string(&self.extra).expect("JSON values are YAML")
+            let sorted: BTreeMap<_, _> = self.extra.iter().collect();
+            serde_yaml_ng::to_string(&sorted).expect("JSON values are YAML")
         }
     }
 }

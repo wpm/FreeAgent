@@ -19,6 +19,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use anyhow::Context as _;
+use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -42,8 +43,10 @@ pub struct Config {
     /// refer to them by name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub prompts: BTreeMap<String, String>,
-    /// Every actor in the run, by the name others send to it by.
-    pub actors: BTreeMap<String, ActorConfig>,
+    /// Every actor in the run, by the name others send to it by, in the
+    /// order the file gives them, which is the order a front end lists them
+    /// in.
+    pub actors: IndexMap<String, ActorConfig>,
 }
 
 /// One actor's configuration: what kind it is, what it starts with, and
@@ -143,6 +146,23 @@ actors:
     #[test]
     fn unknown_top_level_fields_are_refused() {
         assert!(Config::from_yaml("actors: {}\ndefualts: {}").is_err());
+    }
+
+    #[test]
+    fn actors_keep_the_files_order_through_json_and_back_to_yaml() {
+        let config = Config::from_yaml(
+            "actors: { host: { kind: k, tools: [t], prompt: [p] }, alice: { kind: k } }",
+        )
+        .unwrap();
+        // The way it goes to the front end, back, and into the file.
+        let json = serde_json::to_value(&config).unwrap();
+        let back: Config = serde_json::from_value(json).unwrap();
+        let names: Vec<&String> = back.actors.keys().collect();
+        assert_eq!(names, ["host", "alice"]);
+        assert_eq!(
+            serde_yaml_ng::to_string(&back).unwrap(),
+            "actors:\n  host:\n    kind: k\n    tools:\n    - t\n    prompt:\n    - p\n  alice:\n    kind: k\n"
+        );
     }
 
     #[test]

@@ -94,7 +94,9 @@ pub fn placements(config: &Config) -> BTreeMap<String, Placement> {
     let mut keys: Vec<(ColorKey, usize)> = Vec::new();
     let mut unsided = 0;
     let mut placed = BTreeMap::new();
-    for (name, actor) in &config.actors {
+    // In name order, so moving an actor in the file moves no colors.
+    let by_name: BTreeMap<_, _> = config.actors.iter().collect();
+    for (name, actor) in by_name {
         let color = display(actor, "color");
         let color = match color.as_ref().and_then(Value::as_str).and_then(named) {
             Some(index) => index,

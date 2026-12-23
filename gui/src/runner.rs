@@ -123,7 +123,7 @@ mod tests {
         assert_eq!(
             *shown.lock().unwrap(),
             [
-                r#"asker (thought): {"numbers":[2,3],"to":"adder"}"#,
+                r#"asker (thought): {"to":"adder","numbers":[2,3]}"#,
                 "asker → adder: [2,3]",
                 "adder → asker: 5",
             ]
