@@ -454,7 +454,11 @@ impl LlmActor {
                 again += 1;
                 if again > MAX_CALLS_AGAIN {
                     ctx.log(json!({ "gave_up": "tools kept asking for another call" }));
-                    return Ok(());
+                    // Whatever was said during the call is still heard.
+                    if !more_arrived {
+                        return Ok(());
+                    }
+                    again = 0;
                 }
             }
             if !(call_again || more_arrived) {
