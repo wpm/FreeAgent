@@ -34,6 +34,8 @@ impl Entry {
 pub struct Teller {
     /// Whether an event has said how the run ended.
     ended: bool,
+    /// Whether an event has said that it failed.
+    failed: bool,
 }
 
 impl Teller {
@@ -50,6 +52,7 @@ impl Teller {
             }),
             Event::Error { actor, id, error } => {
                 self.ended = true;
+                self.failed = true;
                 Some(Entry::notice(format!(
                     "**{actor} failed handling {id}:** {error}"
                 )))
@@ -63,6 +66,11 @@ impl Teller {
             }
             Event::Start { .. } | Event::Deliver { .. } | Event::Timer { .. } => None,
         }
+    }
+
+    /// Whether the run has said that it failed, and why.
+    pub fn failed(&self) -> bool {
+        self.failed
     }
 
     /// The entries after the last event: that the run never finished, if

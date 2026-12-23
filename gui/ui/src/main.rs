@@ -223,7 +223,16 @@ fn App() -> impl IntoView {
             tauri::listen("episode-finished", move |finished: Finished| {
                 running.set(false);
                 starting.set(false);
-                error.set(finished.error.map(|e| format!("The episode failed: {e}")));
+                // A failure the transcript shows needs no second telling;
+                // one outside the run, such as an actor that cannot be
+                // built, is not in it.
+                let told = finished.log.is_some() && shown.teller.with_value(Teller::failed);
+                error.set(
+                    finished
+                        .error
+                        .filter(|_| !told)
+                        .map(|e| format!("The episode failed: {e}")),
+                );
                 if let Some(log) = finished.log {
                     shown.finish(&log);
                 }
