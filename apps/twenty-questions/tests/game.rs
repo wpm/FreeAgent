@@ -8,6 +8,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use free_agent::llm::{Chat, ChatError, Reply, Request, ToolCall, Turn};
 use free_agent::{Actor, ActorSpec, Config, Context, Environment, Message};
+use free_agent_twenty_questions::classify::GRACE;
 use free_agent_twenty_questions::kind;
 use serde_json::{Value, json};
 
@@ -20,6 +21,8 @@ type Judge = dyn Fn(&str) -> Option<Value>;
 struct Host {
     judge: Box<Judge>,
     secret: &'static str,
+    /// How long each of its replies takes.
+    delay: Duration,
     /// What the host's model was shown, one entry per call.
     calls: Rc<RefCell<Vec<Vec<Turn>>>>,
 }
@@ -53,7 +56,7 @@ fn new_messages(turns: &[Turn]) -> Vec<(String, String)> {
 #[async_trait(?Send)]
 impl Chat for Host {
     async fn complete(&self, request: &Request<'_>) -> Result<Reply, ChatError> {
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        tokio::time::sleep(self.delay).await;
         if request.tools.is_empty() {
             return Ok(Reply {
                 text: Some(self.secret.into()),
@@ -170,6 +173,16 @@ async fn play(
     script: &[(u64, &str, &str)],
     judge: impl Fn(&str) -> Option<Value> + 'static,
 ) -> Game {
+    play_slowly(host_settings, script, judge, Duration::from_millis(100)).await
+}
+
+/// As [`play`], with a host's model that takes `delay` to reply.
+async fn play_slowly(
+    host_settings: &str,
+    script: &[(u64, &str, &str)],
+    judge: impl Fn(&str) -> Option<Value> + 'static,
+    delay: Duration,
+) -> Game {
     let mut players = String::new();
     for name in ["alice", "bob"] {
         let lines: Vec<String> = script
@@ -204,6 +217,7 @@ async fn play(
                     let host = Host {
                         judge: Box::new(move |text| judge(text)),
                         secret: "A rubber duck.",
+                        delay,
                         calls: calls.clone(),
                     };
                     kind().build_with(spec, Box::new(host))
@@ -411,6 +425,110 @@ async fn a_win_the_host_grants_without_the_name_is_disputed() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_plain_guess_of_the_name_wins_whatever_the_hosts_model_says() {
+    // This judge says No to everything, and calls the guess a question.
+    let stubborn = |text: &str| {
+        let mut c = teapot(text)?;
+        c["kind"] = json!("question");
+        c["answer"] = json!("no");
+        c["text"] = json!("No.");
+        Some(c)
+    };
+    let game = play(
+        "secret: a teapot",
+        &[
+            (10, "bob", "Host: is it smaller than a teapot?"),
+            (20, "alice", "Host: is it a teapot?"),
+        ],
+        stubborn,
+    )
+    .await;
+    game.result.as_ref().unwrap();
+    assert_eq!(
+        game.host[1..],
+        [
+            "Question 1: No. (19 left)",
+            "Question 2: Yes! It was a teapot. You got it in 2.",
+        ]
+    );
+    let right = &game.players_said()[1];
+    assert!(game.notes().iter().any(|n| &n["overruled"] == right));
+}
+
+#[tokio::test(start_paused = true)]
+async fn players_proposing_the_name_to_each_other_do_not_win() {
+    let game = play(
+        "secret: a teapot, time_limit: 1m",
+        &[(10, "bob", "Is it a teapot?")],
+        teapot,
+    )
+    .await;
+    game.result.as_ref().unwrap();
+    assert!(game.notes().iter().any(|n| n["outcome"] == "time_up"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_guess_put_in_time_wins_though_judged_after() {
+    let game = play_slowly(
+        "secret: a teapot, time_limit: 1m",
+        &[
+            (55, "alice", "Host: is it a teapot?"),
+            // Too late, and it makes the host's model start over.
+            (62, "bob", "Host: is it alive?"),
+        ],
+        teapot,
+        Duration::from_secs(10),
+    )
+    .await;
+    game.result.as_ref().unwrap();
+    assert_eq!(
+        game.host[1..],
+        ["Question 1: Yes! It was a teapot. You got it in 1."]
+    );
+    let notes = game.notes();
+    let guess = &game.players_said()[0];
+    assert!(
+        notes
+            .iter()
+            .any(|n| n["time_up_waits_for"] == json!([guess]))
+    );
+    assert!(notes.iter().any(|n| n["outcome"] == "won"));
+    assert_eq!(game.took, Duration::from_secs(75));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_question_put_after_time_is_up_is_not_answered() {
+    let game = play_slowly(
+        "secret: a teapot, time_limit: 1m",
+        &[
+            // Names the object, but only between the players.
+            (55, "alice", "Shall we try a teapot next?"),
+            (62, "bob", "Host: is it a teapot?"),
+        ],
+        teapot,
+        Duration::from_secs(10),
+    )
+    .await;
+    game.result.as_ref().unwrap();
+    assert_eq!(game.host[1..], ["Time's up, so I win. It was a teapot."]);
+    assert!(game.notes().iter().any(|n| n["reason"] == "time is up"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_game_waits_only_so_long_past_its_time() {
+    let game = play_slowly(
+        "secret: a teapot, time_limit: 1m",
+        &[(55, "alice", "Host: is it a teapot?")],
+        teapot,
+        Duration::from_secs(50),
+    )
+    .await;
+    game.result.as_ref().unwrap();
+    assert_eq!(game.took, Duration::from_secs(60) + GRACE);
+    assert!(game.notes().iter().any(|n| n["outcome"] == "time_up"));
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_reply_that_gives_the_name_away_is_cut_to_yes_or_no() {
     let leaky = |text: &str| {
         let mut c = teapot(text)?;
@@ -495,6 +613,7 @@ fn the_example_configurations_build() {
                 let host = Host {
                     judge: Box::new(teapot),
                     secret: "a teapot",
+                    delay: Duration::ZERO,
                     calls: calls.clone(),
                 };
                 kind().build_with(spec, Box::new(host))
