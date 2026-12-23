@@ -63,6 +63,8 @@
 //! # }
 //! ```
 //!
+//! [`LoggedRun`] reads a run back from its log.
+//!
 //! The data these share with other programs, such as the desktop app's
 //! front end, lives in `free-agent-types`; it is re-exported here.
 
@@ -75,3 +77,4 @@ pub mod models;
 pub use actor::{Actor, Context, to};
 pub use environment::{ActorSpec, Environment};
 pub use free_agent_types::{ActorConfig, ActorSettings, Config, Event, Message};
+pub use log::LoggedRun;

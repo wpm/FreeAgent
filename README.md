@@ -80,9 +80,9 @@ cargo tauri build   # a packaged app, in target/release/bundle
 
 On Linux, Tauri needs WebKitGTK and friends first: see [Tauri's prerequisites](https://tauri.app/start/prerequisites/).
 
-Load a configuration (any app's, such as the YAML file above), or pass its path to the app as its one argument, then press **Run**. Run stays disabled until a configuration is loaded. The actors run natively, on a thread of their own, exactly as in the CLI, and each episode writes its JSONL log to the app's log folder (the transcript ends with its path). Colors come from a fixed palette (primary colors first), so a configuration looks the same every run. An actor's optional `display: { color, side }` setting decides its look: a `color` that names a palette color (`red`, `blue`, `yellow`, `green`, `orange`, `purple`, `teal`, `pink`, `brown`, `slate`) is that actor's, any other `color` key is shared by the actors that give it, an actor with none has its own, and `side` (`left`, `right` or `center`) puts its balloons there. Actors without a `side` alternate left and right in name order. Every balloon shows the speaker's name. A `log` event whose data has an `announce` string, a change in a game, is a centered balloon in a neutral color.
+Load a configuration (any app's, such as the YAML file above), or pass its path to the app as its one argument, then press **Run**. Run stays disabled until a configuration is loaded. The actors run natively, on a thread of their own, exactly as in the CLI, and each episode writes its JSONL log to `Documents/Free Agent/Runs` (the transcript ends with its path). Colors come from a fixed palette (primary colors first), so a configuration looks the same every run. An actor's optional `display: { color, side }` setting decides its look: a `color` that names a palette color (`red`, `blue`, `yellow`, `green`, `orange`, `purple`, `teal`, `pink`, `brown`, `slate`) is that actor's, any other `color` key is shared by the actors that give it, an actor with none has its own, and `side` (`left`, `right` or `center`) puts its balloons there. Actors without a `side` alternate left and right in name order. Every balloon shows the speaker's name. A `log` event whose data has an `announce` string, a change in a game, is a centered balloon in a neutral color.
 
-The ⚙ button, or **Settings…** in the menu (Cmd+, on macOS, Ctrl+, elsewhere), opens the properties. **General** holds the **Default model**, chosen from model discovery's endpoints and their models and kept as its most recent choice in Free Agent's `models.yaml`. An actor uses the model in its settings, then the one in `defaults:`, then the default model. Once a configuration is loaded, **Configuration** has a model picker and a temperature field for `defaults:` and for each actor, in the file's order. Edits apply to the next run, and **Save** writes the configuration back to its file (its comments are lost). Model lists come from the cached catalog at once, and stale ones are fetched in the background.
+The ⚙ button, or **Settings…** in the menu (Cmd+, on macOS, Ctrl+, elsewhere), opens the properties. **General** holds the **Default model**, chosen from model discovery's endpoints and their models and kept as its most recent choice in Free Agent's `models.yaml`. An actor uses the model in its settings, then the one in `defaults:`, then the default model, which the run's log records in its configuration's `defaults:`. Once a configuration is loaded, **Configuration** has a model picker and a temperature field for `defaults:` and for each actor, in the file's order. Edits apply to the next run, and **Save** writes the configuration back to its file (its comments are lost). Model lists come from the cached catalog at once, and stale ones are fetched in the background.
 
 ```mermaid
 flowchart LR
@@ -167,7 +167,7 @@ One JSON object per line, each with `time`, `run` (a UUID per run) and `event`:
 
 | event | fields |
 |---|---|
-| `start` | |
+| `start` | `config`: the configuration, complete enough to run the same setup again |
 | `send` | `message`, `recipients` |
 | `timer` | `actor`, `delay_ms`, `payload` |
 | `deliver` | `actor`, `id` |

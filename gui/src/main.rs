@@ -18,11 +18,11 @@ mod kinds;
 mod models;
 mod runner;
 
-use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::SystemTime;
 
+use anyhow::Context as _;
 use free_agent::{Config, Event};
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem, MenuItemKind, PredefinedMenuItem};
@@ -53,8 +53,8 @@ struct Loaded {
 struct Finished {
     /// Why the episode failed, if it did.
     error: Option<String>,
-    /// Where its JSONL log is.
-    log: PathBuf,
+    /// Where its JSONL log is, if it ran at all.
+    log: Option<PathBuf>,
 }
 
 #[derive(Default)]
@@ -136,7 +136,8 @@ fn save_config(state: State<'_, AppState>, config: Config) -> Result<(), String>
 }
 
 /// Starts an episode of the loaded configuration, logging to a new file in
-/// the app's log folder. Actors that name no model use the default model.
+/// the [`runs`] folder. Actors that name no model use the default model,
+/// which the logged configuration names.
 #[tauri::command]
 fn run(
     app: AppHandle,
@@ -150,9 +151,8 @@ fn run(
     if running.is_some() {
         return Err("An episode is already running.".into());
     }
+    let config = runner::complete(config, models.default_model()).map_err(|e| e.to_string())?;
     let log = log_file(&app).map_err(|e| format!("Could not create the log: {e:#}"))?;
-    let file =
-        File::create(&log).map_err(|e| format!("Could not create {}: {e}", log.display()))?;
     let episode = {
         let mut episodes = state.episodes.lock().unwrap();
         *episodes += 1;
@@ -161,8 +161,7 @@ fn run(
     let events = app.clone();
     let started = runner::start(
         config,
-        models.default_model(),
-        file,
+        log.clone(),
         move |event: &Event| {
             let _ = events.emit(EVENT, event);
         },
@@ -174,10 +173,11 @@ fn run(
             }
             drop(running);
             let error = result.err().map(|e| format!("{e:#}"));
+            let log = log.exists().then_some(log);
             let _ = app.emit(FINISHED, Finished { error, log });
         },
     )
-    .map_err(|e| format!("Could not start the episode: {e}"))?;
+    .map_err(|e| format!("Could not start the episode: {e:#}"))?;
     *running = Some((episode, started));
     Ok(())
 }
@@ -191,10 +191,26 @@ fn stop(state: State<'_, AppState>) {
     }
 }
 
-/// A new log file's path, named for the time, in the app's log folder.
+/// The folder in the reader's documents for what they open and keep.
+fn documents(app: &AppHandle) -> tauri::Result<PathBuf> {
+    let paths = app.path();
+    // A Linux without user folders set up has no documents folder.
+    let documents = paths
+        .document_dir()
+        .or_else(|_| paths.home_dir().map(|home| home.join("Documents")))?;
+    Ok(documents.join("Free Agent"))
+}
+
+/// The folder that holds every run's log: `Documents/Free Agent/Runs`.
+fn runs(app: &AppHandle) -> tauri::Result<PathBuf> {
+    Ok(documents(app)?.join("Runs"))
+}
+
+/// A new log file's path, named for the time, in the [`runs`] folder,
+/// which is made if need be.
 fn log_file(app: &AppHandle) -> anyhow::Result<PathBuf> {
-    let dir = app.path().app_log_dir()?;
-    std::fs::create_dir_all(&dir)?;
+    let dir = runs(app)?;
+    std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
     // RFC 3339 has colons, which some file systems refuse.
     let time = humantime::format_rfc3339_millis(SystemTime::now())
         .to_string()

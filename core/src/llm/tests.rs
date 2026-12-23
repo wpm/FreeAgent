@@ -500,20 +500,3 @@ fn bad_settings_are_errors_that_name_the_actor() {
         assert!(error.contains(expected), "{yaml}: {error}");
     }
 }
-
-#[test]
-fn a_default_model_is_the_last_resort() {
-    let config = Config::from_yaml("actors: { a: { kind: llm } }").unwrap();
-    let spec = ActorSpec {
-        name: "a",
-        kind: "llm",
-        settings: config.settings("a").unwrap(),
-        config: &config,
-    };
-    let model: ModelSpec = serde_yaml_ng::from_str(MODEL).unwrap();
-    let kind = Kind::new().default_model(Some(model));
-    assert!(
-        kind.build_with(&spec, Box::new(Scripted::default()))
-            .is_ok()
-    );
-}

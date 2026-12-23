@@ -44,6 +44,8 @@ struct Entry {
 /// Holds the actors of one run. Add every actor, then [`start`](Self::start).
 pub struct Environment {
     run: Uuid,
+    /// What the actors were built from, for the log's `start` event.
+    config: Option<Config>,
     entries: Vec<Entry>,
     logger: Logger,
 }
@@ -55,6 +57,7 @@ impl Environment {
         let logger = Logger::new(run, Box::new(log));
         Environment {
             run,
+            config: None,
             entries: Vec::new(),
             logger,
         }
@@ -63,7 +66,8 @@ impl Environment {
     /// An environment holding the actors `config` describes, ready to
     /// start. `build` makes each actor from its [`ActorSpec`]: the kind its
     /// configuration names, and its settings merged with the defaults. The
-    /// kinds are the program's own, such as an app's.
+    /// kinds are the program's own, such as an app's. The log's `start` event
+    /// carries `config`.
     ///
     /// # Errors
     ///
@@ -75,6 +79,7 @@ impl Environment {
         log: impl Write + 'static,
     ) -> anyhow::Result<Self> {
         let mut env = Environment::new(log);
+        env.config = Some(config.clone());
         for (name, actor) in &config.actors {
             let spec = ActorSpec {
                 name,
@@ -173,7 +178,9 @@ impl Environment {
             .map(|(i, (name, _))| Context::new(i, name, &run))
             .collect();
 
-        run.logger.event(Event::Start);
+        run.logger.event(Event::Start {
+            config: self.config,
+        });
         for (ctx, inception) in contexts.iter().zip(inceptions) {
             for thought in inception {
                 // Cannot fail: the name is the actor's own.
