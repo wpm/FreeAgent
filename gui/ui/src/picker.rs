@@ -28,6 +28,16 @@ pub struct Endpoint {
     pub headers: BTreeMap<String, String>,
 }
 
+impl Endpoint {
+    /// Whether `self` and `other` are one endpoint to the reader: the same
+    /// URL and key. A configuration's endpoint often leaves out headers
+    /// that the registry's has.
+    fn is(&self, other: &Self) -> bool {
+        self.base_url.trim_end_matches('/') == other.base_url.trim_end_matches('/')
+            && self.key_name == other.key_name
+    }
+}
+
 /// A model on an endpoint, as a configuration names it. The desktop app's
 /// `model_discovery::ModelSpec`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -136,7 +146,7 @@ pub fn ModelPicker(
         let shown = endpoint.get();
         let mut choices = catalog.endpoints.get();
         if let Some(shown) = &shown
-            && !choices.iter().any(|choice| choice.endpoint == *shown)
+            && !choices.iter().any(|choice| choice.endpoint.is(shown))
         {
             choices.push(Choice {
                 name: shown.base_url.clone(),
@@ -146,7 +156,9 @@ pub fn ModelPicker(
         choices
             .into_iter()
             .map(|choice| {
-                let selected = shown.as_ref() == Some(&choice.endpoint);
+                let selected = shown
+                    .as_ref()
+                    .is_some_and(|shown| shown.is(&choice.endpoint));
                 view! {
                     <option value=choice.endpoint.base_url.clone() prop:selected=selected>
                         {choice.name}
@@ -181,7 +193,7 @@ pub fn ModelPicker(
     let model_options = move || {
         let current = value
             .get()
-            .filter(|spec| Some(&spec.endpoint) == endpoint.get().as_ref())
+            .filter(|spec| endpoint.get().is_some_and(|shown| shown.is(&spec.endpoint)))
             .map(|spec| spec.model);
         let mut models = offer.get().map(|offer| offer.models).unwrap_or_default();
         if let Some(id) = &current

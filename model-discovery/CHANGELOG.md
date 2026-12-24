@@ -6,7 +6,7 @@ All notable changes to `model-discovery` are recorded here. The format follows [
 
 ### Added
 
-- Endpoint `Registry` with a built-in set and a user overlay.
+- Endpoint `Registry` with a built-in set and a user overlay. `Registry::complete` gives an endpoint written by hand the headers its registered counterpart needs.
 - `Catalog` of each endpoint's models: cached, shared, refreshed in the background, with `Health`.
 - `Recent` choices and `Settings`.
 - `Storage` trait with `Files` and `Memory` backends; `ModelDiscovery` front door.
