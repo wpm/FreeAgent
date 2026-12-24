@@ -58,7 +58,7 @@ actors:
     secret: a teapot      # leave it out to have the host's model pick one
     time_limit: 15m
     thoughts: [start]
-    display: { color: blue, side: center }
+    display: { color: blue }
   alice:
     kind: llm
     prompt: [player]

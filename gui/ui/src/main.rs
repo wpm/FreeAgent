@@ -156,7 +156,6 @@ fn names(placed: &BTreeMap<String, Placement>) -> Names {
         let side = match placement.side {
             Side::Left => Position::Left,
             Side::Right => Position::Right,
-            Side::Center => Position::Center,
         };
         names.name(
             actor.clone(),
