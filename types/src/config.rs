@@ -95,7 +95,8 @@ impl Config {
     pub fn load(path: &Path) -> anyhow::Result<Self> {
         let text =
             std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-        Self::from_yaml(&text).with_context(|| format!("parsing {}", path.display()))
+        Self::from_yaml(&text)
+            .with_context(|| format!("{} is not a Free Agent configuration", path.display()))
     }
 }
 

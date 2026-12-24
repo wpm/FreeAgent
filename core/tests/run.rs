@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use free_agent::{Actor, ActorSpec, Config, Context, Environment, Message};
+use free_agent::{Actor, ActorSpec, Config, Context, Environment, Event, LoggedRun, Message};
 use serde_json::{Value, json};
 use tokio::sync::{Barrier, oneshot};
 
@@ -432,4 +432,59 @@ async fn bad_recipients_are_errors() {
         assert!(message.contains(error), "{to}: {message}");
         assert!(heard.is_empty(), "{to}");
     }
+}
+
+#[tokio::test]
+async fn a_run_reads_back_from_its_log() {
+    let config = Config::from_yaml(
+        "defaults: { model: m }\nprompts: { rules: Play fair. }\nactors: { b: { kind: impatient, thoughts: [go] }, a: { kind: told, temperature: 0.2 } }",
+    )
+    .unwrap();
+    let file = tempfile::NamedTempFile::new().unwrap();
+    Environment::from_config(&config, build, file.reopen().unwrap())
+        .unwrap()
+        .start(pending())
+        .await
+        .unwrap();
+    let run = LoggedRun::load(file.path()).unwrap();
+    // As text, so the order counts too.
+    assert_eq!(
+        serde_json::to_string(&run.config).unwrap(),
+        serde_json::to_string(&config).unwrap()
+    );
+    assert!(matches!(run.events.last(), Some(Event::Stop { by: Some(by) }) if by == "b"));
+}
+
+/// Counts what reached it, up to its last flush.
+#[derive(Clone, Default)]
+struct Flushed {
+    written: Rc<RefCell<usize>>,
+    flushed: Rc<RefCell<usize>>,
+}
+
+impl Write for Flushed {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        *self.written.borrow_mut() += bytes.iter().filter(|&&b| b == b'\n').count();
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        *self.flushed.borrow_mut() = *self.written.borrow();
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn every_event_is_flushed_as_it_happens() {
+    let config = Config::from_yaml("actors: { a: { kind: impatient, thoughts: [go] } }").unwrap();
+    let log = Flushed::default();
+    let mut env = Environment::from_config(&config, build, log.clone()).unwrap();
+    // The observer hears of an event just before it is written, so every
+    // earlier one is already on disk.
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    env.observe({
+        let (seen, log) = (seen.clone(), log.clone());
+        move |_| seen.borrow_mut().push(*log.flushed.borrow())
+    });
+    env.start(pending()).await.unwrap();
+    assert_eq!(*seen.borrow(), [0, 1, 2, 3, 4]);
 }

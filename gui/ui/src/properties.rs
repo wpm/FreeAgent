@@ -1,4 +1,4 @@
-//! The properties modal: general settings, plus a tab for the loaded
+//! The Settings window, a modal: general settings, plus a tab for the loaded
 //! configuration when there is one.
 
 use free_agent_types::{ActorSettings, Config};
@@ -58,11 +58,11 @@ pub fn Properties(
                 class="modal"
                 role="dialog"
                 aria-modal="true"
-                aria-label="Properties"
+                aria-label="Settings"
                 on:click=|ev| ev.stop_propagation()
             >
                 <header>
-                    <h2>"Properties"</h2>
+                    <h2>"Settings"</h2>
                     <button class="icon" aria-label="Close" on:click=move |_| close()>
                         "✕"
                     </button>
@@ -194,9 +194,16 @@ fn Configuration(loaded: RwSignal<Option<Loaded>>) -> impl IntoView {
             return;
         };
         spawn_local(async move {
-            let result =
-                tauri::invoke_with::<()>("save_config", &json!({ "config": config })).await;
-            message.set(Some(result.map(|()| "Saved.".to_string())));
+            let args = json!({ "config": config });
+            match tauri::invoke_with::<Option<Loaded>>("save_config", &args).await {
+                Ok(Some(saved)) => {
+                    loaded.set(Some(saved));
+                    message.set(Some(Ok("Saved.".to_string())));
+                }
+                // The reader chose no file.
+                Ok(None) => {}
+                Err(e) => message.set(Some(Err(e))),
+            }
         });
     };
     let row = move |(target, label, kind): (Target, String, String)| {
