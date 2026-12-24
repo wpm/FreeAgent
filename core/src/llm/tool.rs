@@ -8,8 +8,8 @@ use async_trait::async_trait;
 use serde::Serialize;
 use serde_json::{Value, json};
 
+use super::LlmActor;
 use super::chat::{Request, ToolChoice, Turn};
-use super::{LlmActor, call_with_retries};
 use crate::{ActorSpec, Context, Message};
 
 /// Something an LLM actor's model may call. A tool is the actor's own and
@@ -160,10 +160,10 @@ impl ToolContext<'_> {
             turns: &turns,
             tools: &[],
             tool_choice: ToolChoice::Auto,
-            temperature: self.actor.temperature,
+            temperature: None, // `complete` fills it in
             max_tokens: self.actor.max_tokens,
         };
-        let reply = call_with_retries(self.actor.chat.as_ref(), &request).await?;
+        let reply = self.actor.complete(self.ctx, request).await?;
         let answer = reply
             .text
             .ok_or_else(|| anyhow::anyhow!("the model gave no answer to {question:?}"))?;
