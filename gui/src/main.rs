@@ -25,7 +25,7 @@ use std::time::SystemTime;
 use anyhow::Context as _;
 use free_agent::{Config, Event};
 use serde::Serialize;
-use tauri::menu::{Menu, MenuItem, MenuItemKind, PredefinedMenuItem};
+use tauri::menu::{Menu, MenuItem, MenuItemKind, PredefinedMenuItem, Submenu};
 use tauri::{AppHandle, Emitter, Manager, State, Wry};
 use tauri_plugin_dialog::DialogExt;
 
@@ -35,8 +35,14 @@ use models::Models;
 const EVENT: &str = "episode-event";
 /// The episode has stopped, with a [`Finished`].
 const FINISHED: &str = "episode-finished";
+/// The reader chose Load… from the menu, or pressed its shortcut. The
+/// window does what its Load button does.
+const LOAD: &str = "menu-load";
+/// The reader chose Run or Stop from the menu, or pressed its shortcut.
+/// The window does what its Run button does.
+const RUN: &str = "menu-run";
 /// The reader chose Settings… from the menu, or pressed its shortcut.
-const OPEN_PROPERTIES: &str = "open-properties";
+const SETTINGS: &str = "menu-settings";
 
 /// The configuration the app runs, and the file it came from.
 #[derive(Clone, Serialize)]
@@ -60,10 +66,28 @@ struct Finished {
 #[derive(Default)]
 struct AppState {
     loaded: Mutex<Option<Loaded>>,
-    /// The running episode, if any, with its number. The number keeps an
-    /// old episode that finishes late from clearing a newer one.
-    running: Mutex<Option<(u64, runner::Running)>>,
-    episodes: Mutex<u64>,
+    /// The running episode, if any, until it has finished.
+    running: Mutex<Option<runner::Running>>,
+}
+
+/// The menu items that change with the state.
+struct Items {
+    load: MenuItem<Wry>,
+    run: MenuItem<Wry>,
+}
+
+/// Enables and names the menu items to match the state, as the window does
+/// its buttons. Call it after the state changes, holding none of its
+/// locks: off the main thread it waits for the main thread.
+fn update_menu(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let running = state.running.lock().unwrap().is_some();
+    let loaded = state.loaded.lock().unwrap().is_some();
+    let items = app.state::<Items>();
+    // The items fail only when the app is on its way out.
+    let _ = items.load.set_enabled(!running);
+    let _ = items.run.set_enabled(running || loaded);
+    let _ = items.run.set_text(if running { "Stop" } else { "Run" });
 }
 
 fn load(path: &Path, state: &AppState) -> Result<Loaded, String> {
@@ -81,9 +105,17 @@ fn load(path: &Path, state: &AppState) -> Result<Loaded, String> {
     Ok(loaded)
 }
 
+fn refuse_while_running(state: &AppState) -> Result<(), String> {
+    if state.running.lock().unwrap().is_some() {
+        return Err("An episode is running. Stop it first.".into());
+    }
+    Ok(())
+}
+
 /// Asks for a configuration file and loads it. `None` if no file was chosen.
 #[tauri::command]
 async fn open_config(app: AppHandle, state: State<'_, AppState>) -> Result<Option<Loaded>, String> {
+    refuse_while_running(&state)?;
     let dialog = app
         .dialog()
         .file()
@@ -98,7 +130,9 @@ async fn open_config(app: AppHandle, state: State<'_, AppState>) -> Result<Optio
         return Ok(None);
     };
     let path = chosen.into_path().map_err(|e| e.to_string())?;
-    load(&path, &state).map(Some)
+    let loaded = load(&path, &state)?;
+    update_menu(&app);
+    Ok(Some(loaded))
 }
 
 /// The configuration loaded now, if any.
@@ -153,12 +187,8 @@ fn run(
     }
     let config = runner::complete(config, models.default_model()).map_err(|e| e.to_string())?;
     let log = log_file(&app).map_err(|e| format!("Could not create the log: {e:#}"))?;
-    let episode = {
-        let mut episodes = state.episodes.lock().unwrap();
-        *episodes += 1;
-        *episodes
-    };
     let events = app.clone();
+    let finished = app.clone();
     let started = runner::start(
         config,
         log.clone(),
@@ -166,19 +196,18 @@ fn run(
             let _ = events.emit(EVENT, event);
         },
         move |result| {
-            let state = app.state::<AppState>();
-            let mut running = state.running.lock().unwrap();
-            if running.as_ref().is_some_and(|(n, _)| *n == episode) {
-                running.take();
-            }
-            drop(running);
+            // `run` holds the lock until it has put this episode there.
+            finished.state::<AppState>().running.lock().unwrap().take();
+            update_menu(&finished);
             let error = result.err().map(|e| format!("{e:#}"));
             let log = log.exists().then_some(log);
-            let _ = app.emit(FINISHED, Finished { error, log });
+            let _ = finished.emit(FINISHED, Finished { error, log });
         },
     )
     .map_err(|e| format!("Could not start the episode: {e:#}"))?;
-    *running = Some((episode, started));
+    *running = Some(started);
+    drop(running);
+    update_menu(&app);
     Ok(())
 }
 
@@ -186,7 +215,7 @@ fn run(
 /// it has stopped.
 #[tauri::command]
 fn stop(state: State<'_, AppState>) {
-    if let Some((_, running)) = state.running.lock().unwrap().take() {
+    if let Some(running) = state.running.lock().unwrap().as_mut() {
         running.stop();
     }
 }
@@ -218,11 +247,12 @@ fn log_file(app: &AppHandle) -> anyhow::Result<PathBuf> {
     Ok(dir.join(format!("{time}.jsonl")))
 }
 
-/// The platform's default menu, plus Settings… under the shortcut that is
-/// standard for it: Cmd+, on macOS, Ctrl+, elsewhere.
+/// The platform's default menu, plus Load… and Run in the File menu, and
+/// Settings… where the platform keeps it, each with a shortcut: Cmd on
+/// macOS, Ctrl elsewhere, with O, R or a comma.
 fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let menu = Menu::default(app)?;
-    let settings = MenuItem::with_id(app, OPEN_PROPERTIES, "Settings…", true, Some("CmdOrCtrl+,"))?;
+    let settings = MenuItem::with_id(app, SETTINGS, "Settings…", true, Some("CmdOrCtrl+,"))?;
     let separator = PredefinedMenuItem::separator(app)?;
     // Where each platform keeps settings: in the app menu after About on
     // macOS; at the top of the first menu elsewhere (File on Windows,
@@ -231,6 +261,18 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     if let Some(MenuItemKind::Submenu(submenu)) = menu.items()?.into_iter().next() {
         submenu.insert_items(&[&settings, &separator], position)?;
     }
+    let load = MenuItem::with_id(app, LOAD, "Load…", true, Some("CmdOrCtrl+O"))?;
+    let run = MenuItem::with_id(app, RUN, "Run", false, Some("CmdOrCtrl+R"))?;
+    let file = menu.items()?.into_iter().find_map(|item| match item {
+        MenuItemKind::Submenu(menu) if menu.text().is_ok_and(|text| text == "File") => Some(menu),
+        _ => None,
+    });
+    match file {
+        Some(file) => file.insert_items(&[&load, &run, &PredefinedMenuItem::separator(app)?], 0)?,
+        // The default menu on Linux has none.
+        None => menu.insert(&Submenu::with_items(app, "File", true, &[&load, &run])?, 0)?,
+    }
+    app.manage(Items { load, run });
     Ok(menu)
 }
 
@@ -239,8 +281,10 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .menu(menu)
         .on_menu_event(|app, event| {
-            if event.id() == OPEN_PROPERTIES {
-                let _ = app.emit(OPEN_PROPERTIES, ());
+            for id in [LOAD, RUN, SETTINGS] {
+                if event.id() == id {
+                    let _ = app.emit(id, ());
+                }
             }
         })
         .manage(AppState::default())
@@ -251,6 +295,7 @@ fn main() {
             {
                 eprintln!("{e}");
             }
+            update_menu(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
