@@ -1,0 +1,8 @@
+# The headers an API needs on every request, by base URL. This is the only
+# place they are written: they are added to each request as it is sent, so
+# no endpoint, in the built-in set, a user's settings or a configuration,
+# has to name them.
+
+# Anthropic's own APIs, its model list among them, need a version.
+https://api.anthropic.com/v1:
+  anthropic-version: "2023-06-01"

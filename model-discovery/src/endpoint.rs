@@ -1,10 +1,19 @@
 //! What a configuration names: an endpoint and a model on it.
 
 use std::collections::BTreeMap;
+use std::sync::LazyLock;
 
 use serde::{Deserialize, Serialize};
 
 use crate::secret::KeyName;
+
+/// The headers an API needs on every request, by base URL, from
+/// `required_headers.yaml` in this module's source.
+static REQUIRED_HEADERS: LazyLock<BTreeMap<String, BTreeMap<String, String>>> =
+    LazyLock::new(|| {
+        serde_yaml_ng::from_str(include_str!("required_headers.yaml"))
+            .expect("required_headers.yaml maps URLs to headers (a test checks it)")
+    });
 
 /// An OpenAI-compatible API: its base URL, such as
 /// `https://api.anthropic.com/v1`, and the name of its API key, if it
@@ -19,8 +28,9 @@ pub struct Endpoint {
     /// A local server, such as Ollama, needs none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key_name: Option<KeyName>,
-    /// Headers sent with every request, beyond the key, such as the
-    /// `anthropic-version` that Anthropic's model list requires.
+    /// Headers of the user's own to send with every request, beyond the
+    /// key. Those an API is known to need, such as Anthropic's
+    /// `anthropic-version`, are sent without being listed here.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub headers: BTreeMap<String, String>,
 }
@@ -42,8 +52,21 @@ impl Endpoint {
         self
     }
 
-    /// Adds this endpoint's headers to `request`.
+    /// Adds this endpoint's headers to `request`, and those its API is
+    /// known to need on every request. A header the endpoint sets itself
+    /// replaces the known one. Every request to an endpoint goes through
+    /// here.
     pub fn apply_headers(&self, mut request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        let required = REQUIRED_HEADERS.get(self.base_url.trim_end_matches('/'));
+        for (name, value) in required.into_iter().flatten() {
+            if !self
+                .headers
+                .keys()
+                .any(|own| own.eq_ignore_ascii_case(name))
+            {
+                request = request.header(name, value);
+            }
+        }
         for (name, value) in &self.headers {
             request = request.header(name, value);
         }
@@ -130,6 +153,16 @@ pub struct ModelSpec {
 mod tests {
     use super::*;
 
+    /// The headers of a request to `endpoint`.
+    fn sent(endpoint: &Endpoint) -> reqwest::header::HeaderMap {
+        endpoint
+            .apply_headers(reqwest::Client::new().get(endpoint.url("models")))
+            .build()
+            .unwrap()
+            .headers()
+            .clone()
+    }
+
     #[test]
     fn a_url_is_under_the_base_url_with_or_without_its_final_slash() {
         let bare = Endpoint::new("https://api.example.com/v1", None);
@@ -159,15 +192,37 @@ mod tests {
 
     #[test]
     fn an_endpoint_may_carry_headers() {
-        let yaml = "base_url: https://api.anthropic.com/v1\nkey_name: ANTHROPIC_API_KEY\nheaders:\n  anthropic-version: 2023-06-01\n";
+        let yaml = "base_url: https://api.example.com/v1\nheaders:\n  org: mine\n";
         let endpoint: Endpoint = serde_yaml_ng::from_str(yaml).unwrap();
-        assert_eq!(endpoint.headers["anthropic-version"], "2023-06-01");
         assert_eq!(serde_yaml_ng::to_string(&endpoint).unwrap(), yaml);
-        let request = endpoint
-            .apply_headers(reqwest::Client::new().get(endpoint.url("models")))
-            .build()
-            .unwrap();
-        assert_eq!(request.headers()["anthropic-version"], "2023-06-01");
+        let sent = sent(&endpoint);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent["org"], "mine");
+    }
+
+    #[test]
+    fn headers_an_api_needs_are_sent_but_never_written() {
+        for url in [
+            "https://api.anthropic.com/v1",
+            "https://api.anthropic.com/v1/",
+        ] {
+            let yaml = format!("base_url: {url}\nkey_name: ANTHROPIC_API_KEY\n");
+            let endpoint: Endpoint = serde_yaml_ng::from_str(&yaml).unwrap();
+            assert_eq!(sent(&endpoint)["anthropic-version"], "2023-06-01");
+            assert_eq!(serde_yaml_ng::to_string(&endpoint).unwrap(), yaml);
+        }
+        // What a picker offers, and so what a configuration saves, does not
+        // repeat them.
+        assert!(crate::builtin().values().all(|e| e.headers.is_empty()));
+    }
+
+    #[test]
+    fn an_endpoint_s_own_header_replaces_the_one_its_api_needs() {
+        let endpoint = Endpoint::new("https://api.anthropic.com/v1", None)
+            .with_header("Anthropic-Version", "2099-01-01");
+        let sent = sent(&endpoint);
+        let versions: Vec<_> = sent.get_all("anthropic-version").iter().collect();
+        assert_eq!(versions, ["2099-01-01"]);
     }
 
     #[test]
