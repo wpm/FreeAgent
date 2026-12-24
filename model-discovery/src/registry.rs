@@ -141,35 +141,6 @@ impl Registry {
         names.into_iter().filter_map(|name| self.entry(name))
     }
 
-    /// `endpoint` with the headers its registered counterpart has and it
-    /// lacks. An endpoint written by hand, in a configuration say, often
-    /// gives only a URL and a key name; this adds what the registry knows
-    /// its requests need, such as Anthropic's `anthropic-version`.
-    ///
-    /// The counterpart has the same base URL, with or without a final
-    /// `/`. If several do, one with the same key name is preferred.
-    /// Headers `endpoint` sets itself stay as they are, and an endpoint
-    /// with no counterpart comes back unchanged.
-    #[must_use]
-    pub fn complete(&self, endpoint: &Endpoint) -> Endpoint {
-        let mut complete = endpoint.normalized();
-        let counterpart = self
-            .entries()
-            .map(|entry| entry.endpoint)
-            .filter(|known| known.normalized().base_url == complete.base_url)
-            .min_by_key(|known| known.key_name != complete.key_name);
-        let Some(known) = counterpart else {
-            return endpoint.clone();
-        };
-        for (name, value) in &known.headers {
-            let set = |own: &String| own.eq_ignore_ascii_case(name);
-            if !complete.headers.keys().any(set) {
-                complete.headers.insert(name.clone(), value.clone());
-            }
-        }
-        complete
-    }
-
     /// Name `endpoint` `name`, replacing any endpoint of that name. A
     /// built-in name changes the built-in endpoint, and brings it back if
     /// it was removed. Setting a built-in endpoint to what it is already
@@ -234,46 +205,6 @@ mod tests {
         assert_eq!(anthropic.key_name, Some(name("ANTHROPIC_API_KEY")));
         assert_eq!(builtin()["ollama"].key_name, None);
         assert_eq!(Registry::default().entries().count(), builtin().len());
-    }
-
-    #[test]
-    fn an_endpoint_written_by_hand_gets_the_headers_the_registry_knows() {
-        let registry = Registry::default();
-        let anthropic = registry.get("anthropic").unwrap();
-        let key = Some(name("ANTHROPIC_API_KEY"));
-        for url in [
-            "https://api.anthropic.com/v1",
-            "https://api.anthropic.com/v1/",
-        ] {
-            let bare = Endpoint::new(url, key.clone());
-            assert_eq!(&registry.complete(&bare), anthropic);
-        }
-
-        // Its own headers win, whatever their case.
-        let own = Endpoint::new("https://api.anthropic.com/v1", key)
-            .with_header("Anthropic-Version", "2099-01-01");
-        assert_eq!(registry.complete(&own), own);
-
-        // A URL the registry does not have is left alone.
-        let unknown = endpoint("https://api.example.com/v1/");
-        assert_eq!(registry.complete(&unknown), unknown);
-    }
-
-    #[test]
-    fn a_counterpart_with_the_same_key_is_preferred() {
-        let keyed = |key: &str| Endpoint::new("https://api.example.com/v1", Some(name(key)));
-        let mut registry = Registry::default();
-        registry.add("home", keyed("HOME_KEY").with_header("org", "home"));
-        registry.add("work", keyed("WORK_KEY").with_header("org", "work"));
-        let org = |key| registry.complete(&keyed(key)).headers["org"].clone();
-        assert_eq!(org("HOME_KEY"), "home");
-        assert_eq!(org("WORK_KEY"), "work");
-
-        // Another key at a known URL still gets what the URL needs.
-        let other = Endpoint::new("https://api.anthropic.com/v1", Some(name("OTHER_KEY")));
-        let complete = registry.complete(&other);
-        assert_eq!(complete.key_name, other.key_name);
-        assert_eq!(complete.headers["anthropic-version"], "2023-06-01");
     }
 
     #[test]

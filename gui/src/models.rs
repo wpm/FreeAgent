@@ -98,19 +98,14 @@ pub fn endpoints(models: State<'_, Models>) -> Result<Vec<Choice>, String> {
 
 /// The models `endpoint` offers, as cached. A stale list not yet checked
 /// in this run is fetched in the background, and [`REFRESHED`] says when
-/// it arrives. A configuration's endpoint may lack headers the list needs,
-/// so the registry completes it first.
+/// it arrives.
 #[tauri::command]
 pub fn models(
     app: AppHandle,
     models: State<'_, Models>,
     endpoint: Endpoint,
 ) -> Result<Offer, String> {
-    let (catalog, endpoint) = {
-        let discovery = models.discovery()?.lock().unwrap();
-        let endpoint = discovery.settings().endpoints.complete(&endpoint);
-        (discovery.catalog().clone(), endpoint)
-    };
+    let catalog = models.discovery()?.lock().unwrap().catalog().clone();
     let listing = catalog.listing(&endpoint);
     let fetch = listing.check.is_none()
         && !listing.refreshing
