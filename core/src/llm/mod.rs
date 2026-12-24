@@ -49,6 +49,12 @@
 //! refuse to be forced; when an endpoint refuses, the actor stops forcing
 //! for the rest of the run and logs that it has. A reply with no tool call
 //! is logged, and the model is asked again, up to [`MAX_NUDGES`] times.
+//!
+//! Some models refuse a temperature. When an endpoint refuses the actor's,
+//! the actor leaves it out for the rest of the run, so the model uses its
+//! own, and logs an `announce` that says so. The configuration in the log
+//! still has the temperature that was asked for; this entry, with
+//! `"temperature": null`, records that it was not used.
 
 mod chat;
 mod tool;
@@ -252,6 +258,9 @@ struct State {
     /// Whether tool calls are forced; turned off for good if the endpoint
     /// refuses.
     tool_choice: ToolChoice,
+    /// Whether the endpoint has refused the actor's temperature, which is
+    /// then left out for good.
+    temperature_refused: bool,
 }
 
 impl Default for State {
@@ -262,6 +271,7 @@ impl Default for State {
             busy: false,
             started: false,
             tool_choice: ToolChoice::Required,
+            temperature_refused: false,
         }
     }
 }
@@ -283,10 +293,7 @@ fn label(message: &Message) -> String {
 }
 
 /// Sends `request`, trying again after a failure that may pass.
-pub(crate) async fn call_with_retries(
-    chat: &dyn Chat,
-    request: &Request<'_>,
-) -> Result<Reply, ChatError> {
+async fn call_with_retries(chat: &dyn Chat, request: &Request<'_>) -> Result<Reply, ChatError> {
     let mut attempt = 1;
     loop {
         match chat.complete(request).await {
@@ -343,6 +350,39 @@ impl LlmActor {
             .collect()
     }
 
+    /// Sends `request` with the actor's temperature, or with none once the
+    /// endpoint has refused it.
+    pub(crate) async fn complete(
+        &self,
+        ctx: &Context<'_>,
+        mut request: Request<'_>,
+    ) -> Result<Reply, ChatError> {
+        request.temperature = self
+            .temperature
+            .filter(|_| !self.state.borrow().temperature_refused);
+        match call_with_retries(self.chat.as_ref(), &request).await {
+            Err(ChatError::TemperatureRefused(detail)) => {
+                // Another call in flight may have been refused first.
+                let known =
+                    std::mem::replace(&mut self.state.borrow_mut().temperature_refused, true);
+                if !known && let Some(asked) = self.temperature {
+                    ctx.log(json!({
+                        "announce": format!(
+                            "{}'s temperature of {asked} is ignored: {} refused it.",
+                            ctx.name(),
+                            self.model
+                        ),
+                        "temperature": null,
+                        "refused": detail,
+                    }));
+                }
+                request.temperature = None;
+                call_with_retries(self.chat.as_ref(), &request).await
+            }
+            other => other,
+        }
+    }
+
     /// Calls the model with the transcript as it stands.
     async fn ask(&self, ctx: &Context<'_>) -> anyhow::Result<Reply> {
         let system = self.system(ctx.name());
@@ -358,10 +398,10 @@ impl LlmActor {
                 turns: &turns,
                 tools: &tools,
                 tool_choice,
-                temperature: self.temperature,
+                temperature: None, // `complete` fills it in
                 max_tokens: self.max_tokens,
             };
-            match call_with_retries(self.chat.as_ref(), &request).await {
+            match self.complete(ctx, request).await {
                 Ok(reply) => return Ok(reply),
                 Err(ChatError::ToolChoiceRefused(detail)) => {
                     ctx.log(json!({ "tool_choice": "auto", "refused": detail }));

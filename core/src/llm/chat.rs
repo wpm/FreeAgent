@@ -8,6 +8,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use model_discovery::Endpoint;
 use model_discovery::secret::Keys;
+use reqwest::StatusCode;
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -104,12 +105,16 @@ pub struct Reply {
 }
 
 /// Why a request failed. The actor reads it: it retries a
-/// [`Transient`](Self::Transient) failure, and stops forcing tool calls
-/// on [`ToolChoiceRefused`](Self::ToolChoiceRefused).
+/// [`Transient`](Self::Transient) failure, stops forcing tool calls on
+/// [`ToolChoiceRefused`](Self::ToolChoiceRefused), and stops sending its
+/// temperature on [`TemperatureRefused`](Self::TemperatureRefused).
 #[derive(Debug)]
 pub enum ChatError {
     /// The endpoint will not force a tool call with this model.
     ToolChoiceRefused(String),
+    /// The endpoint will not take the request's temperature with this
+    /// model.
+    TemperatureRefused(String),
     /// A failure that may pass: the network, a rate limit, or a server
     /// error.
     Transient(anyhow::Error),
@@ -122,6 +127,9 @@ impl fmt::Display for ChatError {
         match self {
             ChatError::ToolChoiceRefused(detail) => {
                 write!(f, "the endpoint refused to force a tool call: {detail}")
+            }
+            ChatError::TemperatureRefused(detail) => {
+                write!(f, "the endpoint refused the temperature: {detail}")
             }
             ChatError::Transient(e) | ChatError::Fatal(e) => write!(f, "{e:#}"),
         }
@@ -268,6 +276,32 @@ pub(crate) fn reply(answer: &Value) -> anyhow::Result<Reply> {
     Ok(Reply { text, tool_calls })
 }
 
+/// Why the endpoint at `url` answered `request` with `status`, a failure,
+/// and `text`.
+fn refusal(url: &str, status: StatusCode, text: &str, request: &Request<'_>) -> ChatError {
+    let detail: String = text.chars().take(500).collect();
+    let error = anyhow::anyhow!("{url} answered {status}: {detail}");
+    // No field says which parameter is refused (Anthropic's `param` is
+    // null), so the message has to.
+    let names = |parameter| detail.to_lowercase().contains(parameter);
+    if status == StatusCode::BAD_REQUEST {
+        if request.tool_choice == ToolChoice::Required
+            && !request.tools.is_empty()
+            && names("tool_choice")
+        {
+            return ChatError::ToolChoiceRefused(detail);
+        }
+        if request.temperature.is_some() && names("temperature") {
+            return ChatError::TemperatureRefused(detail);
+        }
+    }
+    if status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error() {
+        ChatError::Transient(error)
+    } else {
+        ChatError::Fatal(error)
+    }
+}
+
 #[async_trait(?Send)]
 impl Chat for Http {
     async fn complete(&self, request: &Request<'_>) -> Result<Reply, ChatError> {
@@ -290,21 +324,7 @@ impl Chat for Http {
             .await
             .map_err(|e| ChatError::Transient(anyhow::anyhow!("{url}: {}", e.without_url())))?;
         if !status.is_success() {
-            let detail: String = text.chars().take(500).collect();
-            let error = anyhow::anyhow!("{url} answered {status}: {detail}");
-            return Err(
-                if status.as_u16() == 400
-                    && request.tool_choice == ToolChoice::Required
-                    && !request.tools.is_empty()
-                    && detail.to_lowercase().contains("tool_choice")
-                {
-                    ChatError::ToolChoiceRefused(detail)
-                } else if status.as_u16() == 429 || status.is_server_error() {
-                    ChatError::Transient(error)
-                } else {
-                    ChatError::Fatal(error)
-                },
-            );
+            return Err(refusal(&url, status, &text, request));
         }
         let answer: Value = serde_json::from_str(&text)
             .map_err(|e| ChatError::Fatal(anyhow::anyhow!("{url}: not JSON: {e}")))?;
@@ -362,6 +382,41 @@ mod tests {
         assert_eq!(body["tool_choice"], "required");
         assert_eq!(body["tools"][0]["function"]["name"], "say");
         assert!(body.get("temperature").is_none());
+    }
+
+    #[test]
+    fn a_refused_temperature_is_told_from_other_failures() {
+        // What Anthropic answers for a model that takes no temperature.
+        let refused = r#"{"error":{"code":"invalid_request_error","message":"temperature is deprecated for this model.","type":"invalid_request_error","param":null}}"#;
+        let why = |status, text, temperature| {
+            let request = Request {
+                model: "m",
+                system: "",
+                turns: &[],
+                tools: &[],
+                tool_choice: ToolChoice::Auto,
+                temperature,
+                max_tokens: 100,
+            };
+            refusal("http://localhost/v1", status, text, &request)
+        };
+        assert!(matches!(
+            why(StatusCode::BAD_REQUEST, refused, Some(0.7)),
+            ChatError::TemperatureRefused(detail) if detail == refused
+        ));
+        // With none sent, there is nothing to leave out.
+        assert!(matches!(
+            why(StatusCode::BAD_REQUEST, refused, None),
+            ChatError::Fatal(_)
+        ));
+        assert!(matches!(
+            why(StatusCode::BAD_REQUEST, "no such model", Some(0.7)),
+            ChatError::Fatal(_)
+        ));
+        assert!(matches!(
+            why(StatusCode::TOO_MANY_REQUESTS, "slow down", Some(0.7)),
+            ChatError::Transient(_)
+        ));
     }
 
     #[test]

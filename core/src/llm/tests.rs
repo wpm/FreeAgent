@@ -19,6 +19,7 @@ struct Asked {
     system: String,
     turns: Vec<Turn>,
     tool_choice: ToolChoice,
+    temperature: Option<f64>,
     tools: Vec<String>,
 }
 
@@ -66,6 +67,7 @@ impl Chat for Scripted {
             system: request.system.to_owned(),
             turns: request.turns.to_vec(),
             tool_choice: request.tool_choice,
+            temperature: request.temperature,
             tools: request.tools.iter().map(|t| t.name.clone()).collect(),
         });
         let step = self.steps.borrow_mut().pop_front();
@@ -427,6 +429,40 @@ async fn an_endpoint_that_refuses_forced_tool_calls_is_asked_without_forcing() {
     let choices: Vec<ToolChoice> = a.asked().iter().map(|a| a.tool_choice).collect();
     assert_eq!(choices, [ToolChoice::Required, ToolChoice::Auto]);
     assert!(run.log.notes().iter().any(|n| n["tool_choice"] == "auto"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refused_temperature_is_left_out_from_then_on_and_announced_once() {
+    let a = Scripted::default();
+    a.then(
+        0,
+        Err(ChatError::TemperatureRefused("no temperature".into())),
+    )
+    .calls(1, "say", json!({ "text": "ok" }))
+    .calls(1, "say", json!({ "text": "still ok" }));
+    let yaml = format!(
+        "actors:
+  a: {{ kind: llm, tools: [say], model: {MODEL}, temperature: 0.7, thoughts: [go] }}
+  b: {{ kind: ear, thoughts: [{{ at: 5, say: again }}] }}"
+    );
+    let (run, done) = run(&yaml, &BTreeMap::from([("a", a.clone())]));
+    done.await.unwrap();
+    assert_eq!(
+        said(&run.heard.borrow()),
+        [("a".into(), json!("ok")), ("a".into(), json!("still ok"))]
+    );
+    let temperatures: Vec<Option<f64>> = a.asked().iter().map(|a| a.temperature).collect();
+    assert_eq!(temperatures, [Some(0.7), None, None]);
+    let mut notes = run.log.notes();
+    notes.retain(|n| n.get("announce").is_some());
+    assert_eq!(
+        notes,
+        [json!({
+            "announce": "a's temperature of 0.7 is ignored: m refused it.",
+            "temperature": null,
+            "refused": "no temperature",
+        })]
+    );
 }
 
 #[tokio::test(start_paused = true)]

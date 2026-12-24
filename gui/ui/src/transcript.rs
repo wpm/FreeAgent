@@ -8,7 +8,8 @@ use crate::layout::{announcement, balloon_text};
 /// The name of the entries that are the app's, not an actor's.
 pub const NOTICE: &str = "notice";
 
-/// The name of the entries that announce a change in the game.
+/// The name of the entries that announce something, such as a change in
+/// the game.
 pub const ANNOUNCE: &str = "announce";
 
 /// One entry of the transcript.
