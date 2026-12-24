@@ -68,6 +68,8 @@ struct Current {
     loaded: Option<Loaded>,
     run: Option<Run>,
     running: bool,
+    /// What went wrong before the window opened.
+    trouble: Option<String>,
 }
 
 /// The run on screen, live or loaded from its log.
@@ -199,10 +201,11 @@ fn App() -> impl IntoView {
             .await;
         });
         spawn_local(async move {
-            // What a file named on the command line brought, or this page
-            // showed before it was reloaded.
+            // What was here when the app last closed, or before this page was
+            // reloaded, or what a file named on the command line brought.
             match tauri::invoke::<Current>("current").await {
                 Ok(current) => {
+                    error.set(current.trouble);
                     loaded.set(current.loaded);
                     running.set(current.running);
                     match current.run {
