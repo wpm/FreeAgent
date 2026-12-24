@@ -1,0 +1,41 @@
+[package]
+name = "free-agent"
+version = "0.0.0"
+edition = "2024"
+description = "Self-directed actors that talk by sending asynchronous messages"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/wpm/FreeAgent"
+
+[features]
+default = ["os-keychain"]
+# Keys in the OS credential store: the macOS Keychain, the Windows
+# Credential Manager or the Linux Secret Service. Without it, keys come
+# from the environment alone.
+os-keychain = ["model-discovery/os-keychain"]
+
+[dependencies]
+anyhow = "1"
+async-trait = "0.1"
+free-agent-types = { path = "../types" }
+futures = "0.3"
+humantime = "2"
+model-discovery = { path = "../model-discovery", default-features = false }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+secrecy = "0.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml_ng = "0.10"
+# 1.37: a watch::Sender is Clone.
+tokio = { version = "1.37", features = ["macros", "rt", "signal", "sync", "time"] }
+tokio-stream = "0.1"
+tokio-util = { version = "0.7", features = ["time"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+
+[dev-dependencies]
+tempfile = "3"
+# A paused clock: a timeout then fires only when every task is stuck, so it
+# detects a deadlock without depending on how fast the machine is.
+tokio = { version = "1", features = ["test-util"] }
+
+[lints]
+workspace = true

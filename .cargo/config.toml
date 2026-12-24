@@ -1,0 +1,6 @@
+# On macOS, `cargo run`, `cargo test` and `cargo tauri dev` sign each
+# binary with the stable "Free Agent Dev" certificate before running it,
+# so the Keychain's "Always Allow" survives rebuilds. See
+# scripts/macos/dev-signing-setup.sh.
+[target.'cfg(target_os = "macos")']
+runner = "scripts/macos/sign-and-run.sh"

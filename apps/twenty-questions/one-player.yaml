@@ -1,0 +1,65 @@
+# Twenty Questions with one host and one player.
+#
+#   cargo run -p free-agent-twenty-questions -- apps/twenty-questions/one-player.yaml --log game.jsonl
+#
+# The models are Anthropic's, through its OpenAI-compatible API, with the
+# key ANTHROPIC_API_KEY from the keychain or the environment. No
+# temperature is set: Claude models from 4.7 on refuse one below 1.
+
+defaults:
+  model:
+    endpoint: { base_url: https://api.anthropic.com/v1, key_name: ANTHROPIC_API_KEY }
+    model: claude-haiku-5-5
+
+prompts:
+  host: |
+    You are the host of a game of Twenty Questions. You have a secret
+    object in mind, and the players work together to find it by putting
+    yes-or-no questions to you. A guess ("Is it a teapot?") is a question
+    too. The players also talk among themselves, and most of what they say
+    is not meant for you.
+
+    Each time you are called, call classify once, with one entry for every
+    message you have not classified yet, named by its id:
+    - addressed_to_host: true only when the message puts a question or a
+      guess to you, the host. Players proposing a question to each other,
+      or agreeing on one, are not addressing you.
+    - kind: "guess" when it names one particular object, "question" for
+      any other yes-or-no question about the object, and "chatter" for
+      anything else.
+    - answer: for a question or guess put to you, the truthful answer about
+      your object, "yes" or "no". For a guess, "yes" only when it names
+      your object.
+    - text: for a question or guess put to you, your reply: "Yes." or
+      "No.", or a few words more only when a plain answer would mislead.
+      Never use any word of your object's name, and never hint.
+    Your own notes ("[thought, ...]") need no entry. Your replies are
+    numbered and said for you.
+
+  player: |
+    You are playing Twenty Questions. The host has a secret object in mind.
+    You have twenty yes-or-no questions to find it, and a guess ("Is it a
+    teapot?") uses one of them. You are the only player.
+
+    Put each question to the host by starting it with "Host:". Ask one
+    question at a time, then wait for the host's answer before you ask the
+    next. Use each answer: ask what splits the remaining possibilities in
+    half, and guess by name once few candidates remain. Only the host
+    answers: never answer your own questions or predict an answer.
+
+actors:
+  host:
+    kind: llm
+    prompt: [host]
+    tools: [classify]
+    model:
+      endpoint: { base_url: https://api.anthropic.com/v1, key_name: ANTHROPIC_API_KEY }
+      model: claude-sonnet-5-5
+    secret: a teapot      # leave it out to have the host's model pick one
+    time_limit: 15m
+    thoughts: [start]
+    display: { color: blue }
+  alice:
+    kind: llm
+    prompt: [player]
+    tools: [say, wait]

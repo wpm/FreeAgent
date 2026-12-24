@@ -1,0 +1,368 @@
+//! The front end of the Free Agent desktop app: a chatroom that shows every
+//! message the actors send.
+//!
+//! Load a configuration (the same YAML file the command line program reads)
+//! and run an episode, or load the log of a past one. The actors run natively, in the desktop app; this
+//! page asks it for things by command and hears what happens by event (see
+//! [`tauri`]).
+
+mod icons;
+mod layout;
+mod picker;
+mod properties;
+mod tauri;
+mod transcript;
+
+use std::collections::BTreeMap;
+
+use free_agent_types::{Config, Event};
+use leptos::prelude::*;
+use leptos::task::spawn_local;
+use leptos_rich_chat::{Look, Names, Position, RichChatStyle, Transcript};
+use serde::Deserialize;
+
+use icons::IconButton;
+use layout::{PALETTE, Placement, Side, placements};
+use picker::{Catalog, ModelSpec};
+use properties::{Properties, Settings};
+use transcript::{ANNOUNCE, Entry, NOTICE, Teller, entries};
+
+fn main() {
+    console_error_panic_hook::set_once();
+    leptos::mount::mount_to_body(App);
+}
+
+/// The configuration the app runs, and the file it came from.
+#[derive(Clone, Deserialize)]
+pub struct Loaded {
+    /// The configuration file's path, as the desktop app gives it.
+    pub file: String,
+    /// The configuration.
+    pub config: Config,
+}
+
+/// The desktop app's word that an episode has stopped.
+#[derive(Deserialize)]
+struct Finished {
+    error: Option<String>,
+    log: Option<String>,
+}
+
+/// A run read from its log.
+#[derive(Deserialize)]
+struct Run {
+    log: String,
+    events: Vec<Event>,
+}
+
+/// What loading a file brings: a configuration, and from a log, its run.
+#[derive(Deserialize)]
+struct Opened {
+    loaded: Loaded,
+    run: Option<Run>,
+}
+
+/// The desktop app's state, for a window that has just opened.
+#[derive(Deserialize)]
+struct Current {
+    loaded: Option<Loaded>,
+    run: Option<Run>,
+    running: bool,
+    /// What went wrong before the window opened.
+    trouble: Option<String>,
+}
+
+/// The run on screen, live or loaded from its log.
+#[derive(Clone, Copy)]
+struct Shown {
+    transcript: RwSignal<Vec<leptos_rich_chat::Message>>,
+    /// Where the run's own configuration puts its actors, whatever
+    /// configuration is loaded now.
+    placements: RwSignal<BTreeMap<String, Placement>>,
+    teller: StoredValue<Teller>,
+    /// How many runs have been shown. It is part of each entry's id, as
+    /// the transcript keeps what it drew for an id it has seen.
+    count: StoredValue<usize>,
+}
+
+impl Shown {
+    fn new() -> Self {
+        Self {
+            transcript: RwSignal::new(Vec::new()),
+            placements: RwSignal::new(BTreeMap::new()),
+            teller: StoredValue::new(Teller::default()),
+            count: StoredValue::new(0),
+        }
+    }
+
+    /// Shows a new run of `config`, with nothing said yet.
+    fn start(self, config: Option<&Config>) {
+        self.count.update_value(|n| *n += 1);
+        self.teller.set_value(Teller::default());
+        self.placements
+            .set(config.map(placements).unwrap_or_default());
+        self.transcript.set(Vec::new());
+    }
+
+    fn push(self, entries: impl IntoIterator<Item = Entry>) {
+        let run = self.count.get_value();
+        self.transcript.update(|all| {
+            for Entry { name, text } in entries {
+                let id = format!("{run}/{}", all.len());
+                all.push(leptos_rich_chat::Message::new(id, name, text));
+            }
+        });
+    }
+
+    /// Shows the live run's next event.
+    fn event(self, event: &Event) {
+        if let Event::Start { config } = event {
+            self.start(config.as_ref());
+        }
+        let entry = self.teller.try_update_value(|teller| teller.event(event));
+        if let Some(Some(entry)) = entry {
+            self.push([entry]);
+        }
+    }
+
+    /// Says how the live run ended, and where its log is.
+    fn finish(self, log: &str) {
+        self.push(self.teller.with_value(|teller| teller.finish(log)));
+    }
+
+    /// Shows `run`, which is over.
+    fn load(self, run: &Run) {
+        self.start(run.events.iter().find_map(|event| match event {
+            Event::Start { config } => config.as_ref(),
+            _ => None,
+        }));
+        self.push(entries(&run.events, &run.log));
+    }
+}
+
+/// How each entry looks, from where its actor is placed:
+/// the nth color is the nth of the palette, wrapping around. The app's
+/// notices and the game's announcements are centered.
+fn names(placed: &BTreeMap<String, Placement>) -> Names {
+    let notice = Look::at(Position::Center)
+        .background("transparent")
+        .foreground("var(--rc-muted)");
+    let announce = Look::at(Position::Center)
+        .background("color-mix(in srgb, var(--rc-fg, CanvasText) 12%, transparent)")
+        .foreground("var(--rc-fg, CanvasText)");
+    let names = Names::none().name(NOTICE, notice).name(ANNOUNCE, announce);
+    placed.iter().fold(names, |names, (actor, placement)| {
+        let (_, background, foreground) = PALETTE[placement.color % PALETTE.len()];
+        let side = match placement.side {
+            Side::Left => Position::Left,
+            Side::Right => Position::Right,
+        };
+        names.name(
+            actor.clone(),
+            Look::at(side).background(background).foreground(foreground),
+        )
+    })
+}
+
+#[component]
+fn App() -> impl IntoView {
+    let loaded = RwSignal::new(None::<Loaded>);
+    let error = RwSignal::new(None::<String>);
+    let shown = Shown::new();
+    let running = RwSignal::new(false);
+    // Between pressing Run and the run's first event, while its actors are
+    // built. The run before stays on screen until then.
+    let starting = RwSignal::new(false);
+    let settings = RwSignal::new(Settings::default());
+    let show_properties = RwSignal::new(false);
+
+    let names = Signal::derive(move || shown.placements.with(names));
+    let catalog = Catalog::new();
+    provide_context(catalog);
+
+    // Escape closes the settings, wherever the focus is.
+    let escape = window_event_listener(leptos::ev::keydown, move |ev| {
+        if ev.key() == "Escape" {
+            show_properties.set(false);
+        }
+    });
+    on_cleanup(move || escape.remove());
+
+    if tauri::available() {
+        spawn_local(catalog.load());
+        spawn_local(async move {
+            if let Ok(model) = tauri::invoke::<Option<ModelSpec>>("default_model").await {
+                settings.update(|s| s.default_model = model);
+            }
+            tauri::listen("models-refreshed", move |_: serde_json::Value| {
+                catalog.refreshed.update(|n| *n += 1)
+            })
+            .await;
+        });
+        spawn_local(async move {
+            // What was here when the app last closed, or before this page was
+            // reloaded, or what a file named on the command line brought.
+            match tauri::invoke::<Current>("current").await {
+                Ok(current) => {
+                    error.set(current.trouble);
+                    loaded.set(current.loaded);
+                    running.set(current.running);
+                    match current.run {
+                        Some(run) if current.running => {
+                            run.events.iter().for_each(|event| shown.event(event));
+                        }
+                        Some(run) => shown.load(&run),
+                        None => {}
+                    }
+                }
+                Err(e) => error.set(Some(e)),
+            }
+            tauri::listen("episode-event", move |event: Event| {
+                starting.set(false);
+                shown.event(&event);
+            })
+            .await;
+            tauri::listen("episode-finished", move |finished: Finished| {
+                running.set(false);
+                starting.set(false);
+                // A failure the transcript shows needs no second telling;
+                // one outside the run, such as an actor that cannot be
+                // built, is not in it.
+                let told = finished.log.is_some() && shown.teller.with_value(Teller::failed);
+                error.set(
+                    finished
+                        .error
+                        .filter(|_| !told)
+                        .map(|e| format!("The episode failed: {e}")),
+                );
+                if let Some(log) = finished.log {
+                    shown.finish(&log);
+                }
+            })
+            .await;
+        });
+    } else {
+        error.set(Some(
+            "Free Agent runs its actors in the desktop app: start it with `cargo tauri dev` in gui/."
+                .into(),
+        ));
+    }
+
+    let can_load = move || !running.get();
+    let load = move || {
+        if !can_load() {
+            return;
+        }
+        spawn_local(async move {
+            match tauri::invoke::<Option<Opened>>("open").await {
+                Ok(Some(opened)) => {
+                    error.set(None);
+                    loaded.set(Some(opened.loaded));
+                    if let Some(run) = opened.run {
+                        shown.load(&run);
+                    }
+                }
+                Ok(None) => {}
+                Err(e) => error.set(Some(e)),
+            }
+        });
+    };
+
+    let run = move || {
+        error.set(None);
+        running.set(true);
+        starting.set(true);
+        spawn_local(async move {
+            if let Err(e) = tauri::invoke::<()>("run").await {
+                running.set(false);
+                starting.set(false);
+                error.set(Some(e));
+            }
+        });
+    };
+
+    let stop_episode = move || {
+        spawn_local(async move {
+            let _ = tauri::invoke::<()>("stop").await;
+        });
+    };
+
+    let can_run = move || loaded.with(Option::is_some) || running.get();
+    let run_or_stop = move || {
+        if running.get() {
+            stop_episode();
+        } else if can_run() {
+            run();
+        }
+    };
+
+    // Each menu item does what its button does.
+    if tauri::available() {
+        spawn_local(async move {
+            // Untracked: these run outside any reactive owner.
+            tauri::listen("menu-load", move |()| untrack(load)).await;
+            tauri::listen("menu-run", move |()| untrack(run_or_stop)).await;
+            tauri::listen("menu-settings", move |()| show_properties.set(true)).await;
+        });
+    }
+
+    view! {
+        <RichChatStyle names=names />
+        <div class="app">
+            <header class="toolbar">
+                <span class="config-name">
+                    {move || match loaded.get() {
+                        Some(l) => l.file,
+                        None => "No configuration loaded".to_string(),
+                    }}
+                    {move || starting.get().then_some(" · Starting…")}
+                </span>
+                <span class="spacer"></span>
+                <IconButton
+                    icon=icons::LOAD
+                    label="Load"
+                    tooltip=Signal::derive(move || {
+                        if can_load() { "Load a configuration or a run log" } else { "Stop the run to load" }
+                    })
+                    disabled=Signal::derive(move || !can_load())
+                    on_click=load
+                />
+                <IconButton
+                    icon=Signal::derive(move || if running.get() { icons::STOP } else { icons::RUN })
+                    label=Signal::derive(move || if running.get() { "Stop" } else { "Run" })
+                    tooltip=Signal::derive(move || {
+                        if running.get() {
+                            "Stop the run"
+                        } else if can_run() {
+                            "Run the configuration"
+                        } else {
+                            "Load a configuration first"
+                        }
+                    })
+                    disabled=Signal::derive(move || !can_run())
+                    on_click=run_or_stop
+                />
+                <IconButton
+                    icon=icons::SETTINGS
+                    label="Settings"
+                    tooltip="Settings"
+                    on_click=move || show_properties.set(true)
+                />
+            </header>
+            {move || error.get().map(|e| view! { <p class="error">{e}</p> })}
+            <main class="chat">
+                // No warm-up: it compiles 16 languages' highlighting on the
+                // page's one thread, which freezes the window after launch.
+                <Transcript
+                    messages=shown.transcript
+                    show_names=true
+                    warm_up=false
+                    empty="Load a configuration and run it to see the actors talk, or load the log of a past run."
+                />
+            </main>
+        </div>
+        <Show when=move || show_properties.get()>
+            <Properties settings=settings loaded=loaded open=show_properties />
+        </Show>
+    }
+}

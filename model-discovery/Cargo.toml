@@ -1,0 +1,50 @@
+[package]
+name = "model-discovery"
+version = "0.1.0"
+edition = "2024"
+description = "Find the models OpenAI-compatible LLM endpoints offer: an endpoint registry, a cached model catalog with health, remembered choices, and API keys in the OS keychain"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/wpm/FreeAgent"
+readme = "README.md"
+include = ["src/**/*", "tests/**/*", "README.md", "CHANGELOG.md", "LICENSE-*"]
+keywords = ["llm", "openai", "models", "catalog", "keychain"]
+categories = ["api-bindings", "config"]
+
+[features]
+default = ["os-keychain"]
+# Keys in the OS credential store: the macOS Keychain, the Windows
+# Credential Manager or the Linux Secret Service. Without it, keys come
+# from the environment alone.
+os-keychain = ["dep:keyring"]
+# The `model-discovery` command line program.
+cli = ["os-keychain", "dep:clap", "dep:humantime", "tokio/macros", "tokio/rt"]
+
+[[bin]]
+name = "model-discovery"
+path = "src/main.rs"
+required-features = ["cli"]
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive", "env"], optional = true }
+dirs = "6"
+futures = "0.3"
+humantime = { version = "2", optional = true }
+humantime-serde = "1"
+# Pure-Rust Secret Service (zbus), so Linux needs no libdbus to build.
+keyring = { version = "3", optional = true, features = ["apple-native", "windows-native", "async-secret-service", "tokio", "crypto-rust"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+secrecy = "0.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml_ng = "0.10"
+tempfile = "3"
+thiserror = "2"
+# 1.37: a watch::Sender is Clone.
+tokio = { version = "1.37", features = ["sync"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt"] }
+
+[lints]
+workspace = true

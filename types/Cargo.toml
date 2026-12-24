@@ -1,0 +1,22 @@
+[package]
+name = "free-agent-types"
+version = "0.0.0"
+edition = "2024"
+description = "The data Free Agent's parts share: messages, run events and run configuration"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/wpm/FreeAgent"
+
+# Plain data with serde, and nothing native, so the Leptos front end
+# (wasm32, in the desktop app's webview) can use it as well as the
+# library.
+[dependencies]
+anyhow = "1"
+indexmap = { version = "2", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+# preserve_order: a configuration keeps its order through the front end and
+# back to its file.
+serde_json = { version = "1", features = ["preserve_order"] }
+serde_yaml_ng = "0.10"
+
+[lints]
+workspace = true

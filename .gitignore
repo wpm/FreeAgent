@@ -124,3 +124,5 @@ Network Trash Folder
 Temporary Items
 .apdisk
 
+/gui/ui/dist
+/gui/gen

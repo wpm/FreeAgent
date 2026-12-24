@@ -1,46 +1,184 @@
 # Free Agent
 
-[![CI](https://github.com/wpm/FreeAgent/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/wpm/FreeAgent/actions/workflows/ci.yml?query=branch%3Amain)
-[![codecov](https://codecov.io/gh/wpm/FreeAgent/graph/badge.svg)](https://codecov.io/gh/wpm/FreeAgent)
+Self-directed actors that talk by sending asynchronous messages.
 
-Episodes in which actors talk to each other by sending messages.
+This is a ground-up rewrite. The previous code (the actor library and the Social Deduction app) is in the git history before this commit.
 
-An **episode** brings a set of actors into being together, decides which of
-them can reach which, and runs them on the [Tokio](https://tokio.rs) runtime
-until every one of them has stopped. An **actor** is one in the sense of the
-[actor model](https://en.wikipedia.org/wiki/Actor_model): it keeps its own
-state, takes messages from a mailbox one at a time, and reaches other actors
-only by sending them messages. An actor perceives, thinks, and acts. It
-perceives in its message loop, a [`Behavior`] driven by a mailbox, which
-hands each message to [`receive`](Behavior::receive). It thinks in an optional second loop, a
-[`Think`] in a task of its own that takes what [`Context::think`] hands it
-one message at a time, so slow work such as a model call never holds up
-perceiving. A timer set with [`Context::think_after`] is a delayed thought,
-handled when it falls due ahead of whatever is waiting to be thought about.
-It acts through the [`Context`] each loop holds, which is how it reaches the
-rest of the episode, to send messages, to stop other actors, and to log. Everything an actor sends goes to
-other actors, never to itself. A typical episode has one environment actor
-and several agent actors.
+## Layout
 
-The library lives at the root of the repository and the applications built on
-it under `apps/`, one folder each. An application's folder holds whichever of
-these it has: `cli/`, its command line; `gui/`, its web frontend, built for
-WASM; `gui/src-tauri/`, its desktop shell; and `gui-types/`, the types and
-helpers its native code shares with its frontend, which build for WASM too.
-The workspace picks these up by their folders. Crates shared by more than one
-application go in `crates/`.
+```mermaid
+flowchart TB
+  subgraph adder["apps/adder: free-agent-adder"]
+    AL["lib: its kinds of actor"]
+    CLI["bin adder (CLI)"]
+  end
+  subgraph twenty["apps/twenty-questions: free-agent-twenty-questions"]
+    TL["lib: the llm kind with the classify tool"]
+    TCLI["bin twenty-questions (CLI)"]
+  end
+  GUI["gui: free-agent-gui (Tauri back end)"]
+  UI["gui/ui: free-agent-gui-ui (Leptos, wasm32)"]
+  CORE["core: free-agent (actors, environment, log)"]
+  TYPES["types: free-agent-types (Message, Event, Config)"]
+  MD["model-discovery (endpoints, model catalog, keys)"]
+  CLI --> AL --> CORE --> TYPES
+  TCLI --> TL --> CORE
+  CORE --> MD
+  GUI --> AL
+  GUI --> TL
+  GUI --> CORE
+  UI --> TYPES
+  GUI -. hosts .-> UI
+```
 
-For games built on this, see [`social-deduction`](apps/social-deduction/cli), whose
-[Servers and CI](apps/social-deduction/cli/README.md#servers-and-ci) section
-installs its command line alone.
+- **`core/`** is the library, `free-agent`: actors, the environment that runs them, and the JSONL log. Its `llm` module is an actor that is a prompt and acts through tools. Its `models` module holds Free Agent's settings for `model-discovery`.
+- **`model-discovery/`** finds the models OpenAI-compatible endpoints offer and remembers the user's choice. It knows nothing of Free Agent and is meant to be released on its own.
+- **`types/`** is `free-agent-types`, the data the core shares with the front end. It builds for wasm32; the core is native only and re-exports it.
+- **`apps/<app>/`** is one app, its own crate: its kinds of actor (`KINDS` and `build`) and its own CLI. Its configuration files live beside it. Apps share no CLI code yet; that may be factored out once there are more of them.
+- **`gui/`** is `free-agent-gui`, the one desktop app (Tauri), which loads and runs any app's configuration. It depends on every app crate and builds a configuration's actors from whichever app has the kind. **`gui/ui/`** is its Leptos front end, depending only on `types` and [leptos-rich-chat](https://crates.io/crates/leptos-rich-chat).
 
-## Development
+## Try it
 
 ```sh
-cargo test                                   # unit tests and doctests
-cargo doc --no-deps --open                   # the API docs
-cargo fmt --check                            # what CI checks, besides the above
-cargo clippy --all-targets -- -D warnings
-RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
-cargo llvm-cov --workspace                   # test coverage, which CI reports to Codecov
+cargo run -p free-agent-adder -- run apps/adder/adder.yaml
 ```
+
+The actor `asker` starts with one thought: ask `adder` for the sum of `[2, 3]`. It sends `[2, 3]`, `adder` answers `5`, and `asker` stops the run. The JSONL log goes to standard output, or to a file with `--log run.jsonl`.
+
+### Twenty Questions
+
+A host has an object in mind, and the players work together to find it. They have twenty yes-or-no questions, guesses included, and a time limit (15 minutes unless the host's `time_limit` says otherwise). If nobody names the object by then, the host wins.
+
+```sh
+cargo run -p free-agent-twenty-questions -- apps/twenty-questions/three-players.yaml --log game.jsonl
+cargo run -p free-agent-twenty-questions -- score game.jsonl
+```
+
+It needs an Anthropic API key, `ANTHROPIC_API_KEY`, in the keychain or the environment. `one-player.yaml` is a game with a single player. The log is the only output; `score` sums up a game from it.
+
+Everybody is the same `llm` kind of actor, with different prompts and tools. There are no turns or pacing rules in code: taking turns and cooperating is the job of the players' prompts. The rules of the game are the code of the host's one tool, `classify`:
+
+- The host's model says what each message is (a question or guess put to the host, or chatter) and answers it. The code counts the questions and says the answers.
+- A plain guess of the object's name put to the host ("Host: is it a teapot?") wins, whatever the host's model answers. A guess the model calls right does not win unless it holds the name.
+- A reply that gives the name away is cut to "Yes." or "No."
+- A guess put before time runs out still counts if the host is only then judging it. The game waits up to 30 seconds for that.
+
+The host's `secret` setting names the object; without it, the host's model picks one.
+
+### On the desktop
+
+The desktop app is a [Tauri](https://tauri.app) window holding a [Leptos](https://leptos.dev) chatroom, drawn with [leptos-rich-chat](https://crates.io/crates/leptos-rich-chat), that shows every message the actors send, as `Message`'s `Display` writes it.
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install --locked trunk
+cargo install --locked tauri-cli --version "^2"   # --locked: unpinned deps break the build
+cd gui
+cargo tauri dev
+cargo tauri build   # a packaged app, in target/release/bundle
+```
+
+On Linux, Tauri needs WebKitGTK and friends first: see [Tauri's prerequisites](https://tauri.app/start/prerequisites/).
+
+**Load** opens a configuration (any app's, such as the YAML file above) or the log of a past run. A log shows its whole transcript at once, and its configuration becomes the loaded one, so **Run** plays the same setup again. A path given to the app as its one argument is loaded at once. A run on screen keeps the colors and sides of its own configuration, whatever is loaded since. The configuration, with any unsaved edits, and the run on screen come back when the app is opened again. Quitting during a run stops it first. The toolbar's buttons are Load (a folder), Run (a triangle, or a square to stop a run) and Settings (a gear). Load and Run are in the File menu too, as Cmd+O and Cmd+R (Ctrl elsewhere than macOS). Run stays disabled until a configuration is loaded, and Load is disabled during a run. The actors run natively, on a thread of their own, exactly as in the CLI, and each episode writes its JSONL log to `Documents/Free Agent/Runs` (the transcript ends with its path). Colors come from a fixed palette (primary colors first), so a configuration looks the same every run. An actor's optional `display: { color, side }` setting decides its look: a `color` that names a palette color (`red`, `blue`, `yellow`, `green`, `orange`, `purple`, `teal`, `pink`, `brown`, `slate`) is that actor's, any other `color` key is shared by the actors that give it, an actor with none has its own, and `side` (`left` or `right`) puts its balloons there. Actors without a `side` alternate left and right in name order. Every balloon shows the speaker's name. A `log` event whose data has an `announce` string, a change in a game or a setting that a model refused, is a centered balloon in a neutral color; only these and the app's own notices are centered.
+
+The Settings button, or **Settings…** in the menu (Cmd+, on macOS, Ctrl+, elsewhere), opens the settings. **General** holds the **Default model**, chosen from model discovery's endpoints and their models and kept as its most recent choice in Free Agent's `models.yaml`. An actor uses the model in its settings, then the one in `defaults:`, then the default model, which the run's log records in its configuration's `defaults:`. Once a configuration is loaded, **Configuration** has a model picker and a temperature field for `defaults:` and for each actor, in the file's order. Some models refuse a temperature; the actor then runs without one, and the transcript and the log say so. Edits apply to the next run, and **Save** writes the configuration back to its file (its comments are lost); one that came from a log has no file, so **Save** asks for a new one. Model lists come from the cached catalog at once, and stale ones are fetched in the background.
+
+```mermaid
+flowchart LR
+  subgraph window["webview: ui (Leptos, wasm32)"]
+    UI["chatroom"]
+  end
+  subgraph native["gui (Tauri, native)"]
+    C["commands: open_config, set_config, save_config, run, stop, models"]
+    T["episode thread: Environment"]
+  end
+  UI -- invoke --> C
+  C -- start / stop --> T
+  T -- "episode-event, episode-finished" --> UI
+  T --> LOG[("JSONL log")]
+```
+
+### Choosing a model
+
+The `model-discovery` crate is the part of a model picker below the UI: OpenAI-compatible endpoints (a built-in set plus your own), each one's model list (cached, refreshed in the background, with health), and remembered choices. See [docs/models.md](docs/models.md).
+
+```sh
+MODEL_DISCOVERY_APP=free-agent MODEL_DISCOVERY_KEYCHAIN_SERVICE=io.github.wpm.free-agent \
+  cargo run -p model-discovery --features cli -- check
+```
+
+### Keychain prompts on macOS
+
+API keys live in the macOS Keychain, under the service `io.github.wpm.free-agent`. A run reads each key at most once. The Keychain trusts an app by its code signature, but every cargo build gets a new ad-hoc signature, so "Always Allow" would last only until the next rebuild. Run this once per Mac:
+
+```sh
+scripts/macos/dev-signing-setup.sh
+```
+
+It makes a self-signed "Free Agent Dev" code-signing certificate. From then on `cargo run`, `cargo test` and `cargo tauri dev` sign each binary with it before running it (the runner in `.cargo/config.toml`), all under one identifier. One "Always Allow" then covers every Free Agent binary across rebuilds.
+
+## Model
+
+A run has one **environment** and many **actors**. A referee, when a game needs one, is just an actor.
+
+- **One kind of message**: `{id, from, to, payload}`, where the payload is any JSON value. An actor may deserialize it into its own types. The id is the sender's name and its own count (`asker/2`).
+- **Thoughts are messages to yourself.** Each actor has one queue, holding received messages and thoughts together in the order they were sent; each message still says which it is (`from == to` is a thought). `ctx.think(p)` is `ctx.send(own_name, p)`. Acting on its own initiative is just handling thoughts.
+- **Inception.** The configuration can give an actor initial thoughts. The program adds every actor, then awaits `start`, which puts those thoughts on the actors' queues and runs until the run stops. There is no ready barrier: queues buffer.
+- **One loop, one thread.** The environment takes from every actor's queue, and starts a handler call for each message as it arrives, so many calls are in flight at once, several per actor if need be. They are concurrent, not parallel: all of them run inside one future on one thread, which is the simplest design and needs no `Arc` or locks. Revisit it if actors start blocking each other. The environment does not coordinate an actor's thoughts with its input; if a message can go stale, the actor decides.
+- **Timers are delayed thoughts.** `ctx.think_after(delay, p)` puts `p` on the actor's own queue as a thought once `delay` has passed. The central loop keeps every timer in one `tokio_util` `DelayQueue`; a due timer becomes an ordinary thought, sent and logged like any other. Queues never back up (each message gets a handler call as soon as it arrives), so timers need no priority. A timer cannot be cancelled: an actor ignores one it no longer wants, e.g. by a number in its payload. Stop drops timers not yet due.
+- **Context.** A handler gets `send` (its only act in the world), `think` and `think_after`, `log` (an annotation for the run log, seen by no actor) and `stop`. Actors cannot start a run.
+- **Stop** acts at once: running handlers are cancelled, undelivered messages are dropped, the log is flushed, and the run ends. A run ends only by a stop: from an actor, from outside (Ctrl-C), or because a handler failed.
+- **Actors own their state.** Actors share nothing and know each other only by name, as if on separate machines. Handlers take `&self`. By convention, an actor with mutable state keeps it all in one field of its own struct, such as `state: RefCell<S>`. History, if an actor wants one, is part of that state.
+
+```mermaid
+flowchart LR
+  subgraph env["environment"]
+    L["central loop"]
+  end
+  AQ[("asker's queue")]
+  DQ[("adder's queue")]
+  AQ & DQ --> L
+  TQ[("timers")]
+  L -- "handle(message)" --> H["handlers in flight"]
+  H -- "send, think" --> AQ & DQ
+  H -- think_after --> TQ
+  TQ -- "when due" --> AQ & DQ
+  H -- "send, deliver, timer, log, stop" --> LOG[("JSONL log")]
+```
+
+## Configuration
+
+```yaml
+actors:
+  asker:
+    kind: asker              # a kind of actor the app writes in Rust
+    thoughts:                # inception: its first thoughts
+      - { to: adder, numbers: [2, 3] }
+  adder:
+    kind: adder
+```
+
+`defaults:` holds settings every actor shares, and `prompts:` holds named text that `llm` actors build their prompts from. [three-players.yaml](apps/twenty-questions/three-players.yaml) uses both.
+
+## Log
+
+One JSON object per line, each with `time`, `run` (a UUID per run) and `event`:
+
+| event | fields |
+|---|---|
+| `start` | `config`: the configuration, complete enough to run the same setup again |
+| `send` | `message`, `recipients` |
+| `timer` | `actor`, `delay_ms`, `payload` |
+| `deliver` | `actor`, `id` |
+| `log` | `actor`, `data` |
+| `error` | `actor`, `id`, `error` |
+| `stop` | `by` (absent when stopped from outside) |
+
+## License
+
+MIT or Apache-2.0, at your option.
+
+## Conventions
+
+Documentation standards (enforced by lints and CI) and how times and durations are written are in [docs/conventions.md](docs/conventions.md).
