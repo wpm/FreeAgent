@@ -155,8 +155,8 @@ pub fn balloon_text(message: &Message) -> Option<String> {
     })
 }
 
-/// The change in the game an event announces: a `log` event whose data
-/// has an `announce` string.
+/// What an event announces, such as a change in the game or a setting that
+/// a model refused: a `log` event whose data has an `announce` string.
 pub fn announcement(event: &Event) -> Option<&str> {
     match event {
         Event::Log { data, .. } => data.get("announce")?.as_str(),
