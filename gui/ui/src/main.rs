@@ -351,9 +351,12 @@ fn App() -> impl IntoView {
             </header>
             {move || error.get().map(|e| view! { <p class="error">{e}</p> })}
             <main class="chat">
+                // No warm-up: it compiles 16 languages' highlighting on the
+                // page's one thread, which freezes the window after launch.
                 <Transcript
                     messages=shown.transcript
                     show_names=true
+                    warm_up=false
                     empty="Load a configuration and run it to see the actors talk, or load the log of a past run."
                 />
             </main>
