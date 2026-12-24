@@ -5,7 +5,7 @@
 //!
 //! ```yaml
 //! actors:
-//!   host:  { kind: llm, display: { color: blue, side: center } }
+//!   host:  { kind: llm, display: { color: blue, side: right } }
 //!   alice: { kind: llm }
 //! ```
 //!
@@ -13,9 +13,10 @@
 //! always gets, or any other key, which actors share: actors with the same
 //! key share a color. An actor with no `color` has one of its own. Colors
 //! not named outright are handed out in name order from the palette,
-//! skipping the named ones while any are left. `side` is `left`, `right`
-//! or `center`; actors without one alternate left and right in name order,
-//! starting on the left.
+//! skipping the named ones while any are left. `side` is `left` or `right`;
+//! actors without one alternate left and right in name order, starting on
+//! the left. The center is for what no actor says: the app's notices and
+//! the game's announcements.
 
 use std::collections::BTreeMap;
 
@@ -47,8 +48,6 @@ pub enum Side {
     Left,
     /// Against the right edge.
     Right,
-    /// In the middle.
-    Center,
 }
 
 /// Where an actor's balloons sit, and its color.
@@ -120,7 +119,6 @@ pub fn placements(config: &Config) -> BTreeMap<String, Placement> {
         let side = match display(actor, "side").as_ref().and_then(Value::as_str) {
             Some("left") => Side::Left,
             Some("right") => Side::Right,
-            Some("center") => Side::Center,
             _ => {
                 unsided += 1;
                 if unsided % 2 == 1 {
@@ -216,9 +214,10 @@ actors:
     }
 
     #[test]
-    fn a_named_color_is_kept_for_its_actor_and_center_is_a_side() {
-        // Twenty Questions: the host centered and blue, each player its
-        // own color, alternating sides.
+    fn a_named_color_is_kept_for_its_actor_and_no_actor_is_centered() {
+        // Twenty Questions: the host is blue, each player has its own
+        // color, and all of them alternate sides. A configuration that asks
+        // for the center, as they once could, gets a side like any other.
         let yaml = "
 actors:
   host: { kind: llm, display: { color: blue, side: center } }
@@ -233,7 +232,7 @@ actors:
                 row("alice", Side::Left, 0),
                 row("bob", Side::Right, 2),
                 row("carol", Side::Left, 3),
-                row("host", Side::Center, blue),
+                row("host", Side::Right, blue),
             ]
         );
     }
@@ -270,7 +269,7 @@ actors:
         assert_eq!(announcement(&log(json!({ "announce": 3 }))), None);
         assert_eq!(announcement(&log(json!({ "tool_call": {} }))), None);
         assert_eq!(announcement(&log(json!("announce"))), None);
-        assert_eq!(announcement(&Event::Start), None);
+        assert_eq!(announcement(&Event::Start { config: None }), None);
     }
 
     #[test]

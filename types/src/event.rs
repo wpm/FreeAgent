@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::Message;
+use crate::{Config, Message};
 
 /// What happens in a run, as its log records it and a front end shows it.
 /// Every log line also carries `time` and `run`.
@@ -13,7 +13,13 @@ use crate::Message;
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum Event {
     /// The program started the environment.
-    Start,
+    Start {
+        /// The configuration the run's actors were built from, enough to
+        /// run the same setup again. Absent when the program added the
+        /// actors itself.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        config: Option<Config>,
+    },
     /// An actor sent a message: to peers, to everyone, or to itself as a
     /// thought. A [`Deliver`](Self::Deliver) follows for each recipient.
     Send {
