@@ -540,6 +540,9 @@ async fn what_changes_at_once_reaches_each_player_in_one_message() {
                 table.announce("Night falls.");
                 table.whisper("Carol", "You see in the dark.");
                 table.discuss(Discussion::among("wolves", names("Alice Bob")), ctx)?;
+                for wolf in ["Alice", "Bob"] {
+                    table.whisper(wolf, "Whom?");
+                }
                 let voters = names("Alice Bob")
                     .into_iter()
                     .map(|wolf| (wolf, Options::one_of(["Carol"])))
@@ -715,7 +718,7 @@ async fn avalons_moves_are_ballots_and_its_talk_never_stops() {
         ran.words("Carol"),
         [
             "You may now speak in table-1.",
-            "The vote is over. Alice voted for Alice, Bob.\napprove?",
+            "The vote is over. Alice voted for Alice, Bob.",
             "The vote is over. Alice voted for approve; Bob voted for approve; Carol voted for reject.",
             "Bob: I will not fail you.",
             "The vote is over. sabotage 1, support 1.",
