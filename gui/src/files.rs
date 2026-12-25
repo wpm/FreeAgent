@@ -7,6 +7,8 @@ use anyhow::{Context as _, bail};
 use free_agent::{Config, Event, LoggedRun};
 use serde::{Deserialize, Serialize};
 
+use crate::kinds;
+
 /// The extensions of configuration files.
 pub const CONFIGURATION: &[&str] = &["yaml", "yml"];
 /// The extension of run logs.
@@ -78,8 +80,15 @@ pub fn save(path: &Path, config: Config) -> anyhow::Result<Loaded> {
 }
 
 /// Reads the file at `path`, whichever kind its extension says it is. The
-/// error names the file and says what is wrong with it.
+/// error names the file and says what is wrong with it, such as a role that
+/// the configuration's game does not have.
 pub fn read(path: &Path) -> anyhow::Result<Opened> {
+    let opened = parse(path)?;
+    kinds::check(&opened.loaded.config).with_context(|| path.display().to_string())?;
+    Ok(opened)
+}
+
+fn parse(path: &Path) -> anyhow::Result<Opened> {
     if has_extension(path, CONFIGURATION) {
         let loaded = Loaded {
             file: name(path),
@@ -89,7 +98,7 @@ pub fn read(path: &Path) -> anyhow::Result<Opened> {
         };
         Ok(Opened { loaded, run: None })
     } else if has_extension(path, &[LOG]) {
-        let LoggedRun { config, events } = LoggedRun::load(path)?;
+        let LoggedRun { config, events, .. } = LoggedRun::load(path)?;
         Ok(Opened {
             loaded: Loaded {
                 file: name(path),
@@ -160,6 +169,25 @@ mod tests {
     }
 
     #[test]
+    fn a_prompt_of_several_lines_is_saved_as_a_block_and_loads_unchanged() {
+        let text = "You are a wolf. \u{2014} Don't say so.\n\n- Talk: first.\n  Then vote.\n";
+        let folder = tempfile::tempdir().unwrap();
+        for text in [text, text.trim_end()] {
+            let mut config = Config::from_yaml("actors: { a: { kind: asker } }").unwrap();
+            config.prompts.insert("wolf".into(), text.into());
+            let yaml = folder.path().join("game.yaml");
+            save(&yaml, config).unwrap();
+            let written = std::fs::read_to_string(&yaml).unwrap();
+            assert!(
+                written
+                    .contains("    You are a wolf. \u{2014} Don't say so.\n\n    - Talk: first.\n"),
+                "{written}"
+            );
+            assert_eq!(read(&yaml).unwrap().loaded.config.prompts["wolf"], text);
+        }
+    }
+
+    #[test]
     fn other_files_are_refused_by_name() {
         let folder = tempfile::tempdir().unwrap();
         for (name, text) in [
@@ -170,6 +198,10 @@ mod tests {
             ("empty.jsonl", ""),
             ("config-as-log.jsonl", "actors: { a: { kind: asker } }"),
             ("notes.txt", "actors: { a: { kind: asker } }"),
+            (
+                "avalon.yaml",
+                "players: { count: 2, kind: random, roles: { merlin: {} } }\nactors: { e: { kind: werewolf } }",
+            ),
         ] {
             let path = folder.path().join(name);
             std::fs::write(&path, text).unwrap();

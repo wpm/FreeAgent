@@ -221,6 +221,10 @@ fn current(state: State<'_, AppState>) -> Current {
 /// window, for the next run. The file is unchanged.
 #[tauri::command]
 fn set_config(state: State<'_, AppState>, config: Config) -> Result<(), String> {
+    replace(&state, config)
+}
+
+fn replace(state: &AppState, config: Config) -> Result<(), String> {
     match state.loaded.lock().unwrap().as_mut() {
         Some(loaded) => {
             loaded.config = config;
@@ -456,6 +460,31 @@ mod tests {
         );
         assert_eq!(*state.log.lock().unwrap(), None);
         assert_eq!(state.folder.lock().unwrap().as_deref(), Some(folder.path()));
+    }
+
+    #[test]
+    fn an_edited_prompt_reaches_the_next_run_and_its_log_and_not_the_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let yaml = folder.path().join("game.yaml");
+        let text = "prompts: { rules: Play fair. }\nactors: { a: { kind: adder } }";
+        std::fs::write(&yaml, text).unwrap();
+        let state = AppState::default();
+        let loaded = || state.loaded.lock().unwrap().clone().unwrap();
+        load(&yaml, &state).unwrap();
+        let mut config = loaded().config;
+        let edited = "Play fair.\nAnd have fun.";
+        config.prompts.insert("rules".into(), edited.into());
+        replace(&state, config).unwrap();
+
+        let log = folder.path().join("run.jsonl");
+        let running = runner::start(loaded().config, log.clone(), |_| {}, |_| {}).unwrap();
+        running.finish(PATIENCE);
+        let run = free_agent::LoggedRun::load(&log).unwrap();
+        assert_eq!(run.config.prompts["rules"], edited);
+        assert_eq!(std::fs::read_to_string(&yaml).unwrap(), text);
+        // A log's configuration shows the prompts its run used.
+        load(&log, &state).unwrap();
+        assert_eq!(loaded().config.prompts["rules"], edited);
     }
 
     #[test]

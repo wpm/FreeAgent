@@ -14,6 +14,9 @@
 //!     kind: adder
 //!     temperature: 0.2  # any other key is a setting for the kind
 //! ```
+//!
+//! Players can be given by number instead of by name, with a set-up for
+//! each role: see [`PlayersConfig`].
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -22,6 +25,8 @@ use anyhow::Context as _;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+
+use crate::PlayersConfig;
 
 /// An actor's settings: every key of its configuration but `kind` and
 /// `thoughts`. What they mean is up to its kind, which deserializes them
@@ -43,9 +48,13 @@ pub struct Config {
     /// refer to them by name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub prompts: BTreeMap<String, String>,
-    /// Every actor in the run, by the name others send to it by, in the
-    /// order the file gives them, which is the order a front end lists them
-    /// in.
+    /// Actors given by number, who are named, and dealt any roles, when an
+    /// episode is built. See [`with_deal`](Self::with_deal).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub players: Option<PlayersConfig>,
+    /// The other actors in the run, all of them if there are no `players:`,
+    /// by the name others send to them by, in the order the file gives them,
+    /// which is the order a front end lists them in.
     pub actors: IndexMap<String, ActorConfig>,
 }
 
@@ -67,7 +76,7 @@ pub struct ActorConfig {
 
 impl Config {
     /// The settings of the actor named `name`: its own, merged key by key
-    /// over [`defaults`](Self::defaults). `None` when there is no such
+    /// over [`defaults`](Self::defaults). `None` when `actors:` has no such
     /// actor.
     pub fn settings(&self, name: &str) -> Option<ActorSettings> {
         let actor = self.actors.get(name)?;

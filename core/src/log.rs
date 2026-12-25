@@ -10,7 +10,7 @@ use anyhow::{Context as _, bail};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{Config, Event};
+use crate::{Config, Dealt, Event};
 
 #[derive(Serialize)]
 struct Line<'a> {
@@ -96,6 +96,8 @@ struct Read {
 pub struct LoggedRun {
     /// The configuration the run used.
     pub config: Config,
+    /// What each of the configuration's `players:` was dealt.
+    pub deal: Vec<Dealt>,
     /// Every event, in order, from [`Event::Start`]. A run that stopped
     /// ends with [`Event::Stop`]; without one, the program was cut short.
     pub events: Vec<Event>,
@@ -135,11 +137,13 @@ impl LoggedRun {
         match events.first() {
             Some(Event::Start {
                 config: Some(config),
+                deal,
             }) => Ok(LoggedRun {
                 config: config.clone(),
+                deal: deal.clone(),
                 events,
             }),
-            Some(Event::Start { config: None }) => {
+            Some(Event::Start { config: None, .. }) => {
                 bail!("its start event has no configuration")
             }
             _ => bail!("it does not begin with a start event"),

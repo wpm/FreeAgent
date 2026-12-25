@@ -1,23 +1,28 @@
 //! Free Agent: self-directed actors that talk by sending asynchronous messages.
 //!
-//! A run has one [`Environment`] and many [`Actor`]s. Actors never share
+//! An [`Episode`] is one run of many [`Actor`]s. Actors never share
 //! state; they know each other by name only and act on the world solely by
 //! [`Context::send`], to a set of actors or to everyone. An actor acts on its own initiative by sending messages
 //! to itself (thoughts). Each actor has one queue, holding received messages
-//! and thoughts together. The environment takes from every actor's queue in
+//! and thoughts together. The episode takes from every actor's queue in
 //! one loop, with many handler calls in flight at once, and
 //! writes every send and delivery to a JSONL log. A run ends only when
 //! someone calls stop.
 //!
 //! What kinds of actor exist is up to the program running them: an app
-//! hands [`Environment::from_config`] a function that builds an actor from
+//! hands [`Episode::from_config`] a function that builds an actor from
 //! the kind its configuration names and its settings, merged with the
-//! settings all actors share.
+//! settings all actors share. A game whose actors have roles gives the
+//! number of players in its configuration, and each episode deals the roles
+//! at random (see [`players`]).
 //!
 //! The [`llm`] module provides the `llm` kind: an actor that is a prompt,
 //! acting through tools its model calls. Choosing an LLM for an actor is
 //! the `model-discovery` crate; the [`models`] module holds Free Agent's
 //! settings for it.
+//!
+//! The [`social`] module has the talk and the votes that social games are
+//! made of.
 //!
 //! # Example
 //!
@@ -27,7 +32,7 @@
 //!
 //! ```
 //! use async_trait::async_trait;
-//! use free_agent::{Actor, Context, Environment, Message, to};
+//! use free_agent::{Actor, Context, Episode, Message, to};
 //! use serde_json::json;
 //!
 //! struct Echo;
@@ -55,10 +60,10 @@
 //!
 //! # #[tokio::main(flavor = "current_thread")]
 //! # async fn main() -> anyhow::Result<()> {
-//! let mut env = Environment::new(std::io::sink());
-//! env.add("echo", Box::new(Echo), vec![])?;
-//! env.add("greeter", Box::new(Greeter), vec![json!("hello")])?;
-//! env.start(std::future::pending()).await?;
+//! let mut episode = Episode::new(std::io::sink());
+//! episode.add("echo", Box::new(Echo), vec![])?;
+//! episode.add("greeter", Box::new(Greeter), vec![json!("hello")])?;
+//! episode.start(std::future::pending()).await?;
 //! # Ok(())
 //! # }
 //! ```
@@ -69,12 +74,18 @@
 //! front end, lives in `free-agent-types`; it is re-exported here.
 
 mod actor;
-mod environment;
+mod episode;
 pub mod llm;
 mod log;
 pub mod models;
+pub mod names;
+pub mod players;
+pub mod social;
 
 pub use actor::{Actor, Context, to};
-pub use environment::{ActorSpec, Environment};
-pub use free_agent_types::{ActorConfig, ActorSettings, Config, Event, Message};
+pub use episode::{ActorSpec, Episode};
+pub use free_agent_types::{
+    ActorConfig, ActorSettings, Block, Blocks, Config, Dealt, Event, Message, PlayersConfig,
+};
 pub use log::LoggedRun;
+pub use players::{Deal, NoRoles, Players, Role};

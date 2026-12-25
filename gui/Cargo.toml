@@ -16,6 +16,7 @@ free-agent = { path = "../core" }
 # Every app, for its kinds of actor.
 free-agent-adder = { path = "../apps/adder" }
 free-agent-twenty-questions = { path = "../apps/twenty-questions" }
+free-agent-werewolf = { path = "../apps/werewolf" }
 humantime = "2"
 model-discovery = { path = "../model-discovery" }
 serde = { version = "1", features = ["derive"] }

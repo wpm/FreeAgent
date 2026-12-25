@@ -1,13 +1,14 @@
 //! The Settings window, a modal: general settings, plus a tab for the loaded
 //! configuration when there is one.
 
-use free_agent_types::{ActorSettings, Config};
+use free_agent_types::Config;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::Loaded;
 use crate::picker::{ModelPicker, ModelSpec};
+use crate::target::{Row, Target, rows, tidy, users};
 use crate::tauri;
 
 /// Settings that belong to the app rather than to a configuration.
@@ -113,43 +114,9 @@ fn General(settings: RwSignal<Settings>) -> impl IntoView {
     }
 }
 
-/// Whose settings a row of the configuration tab edits.
-#[derive(Clone, PartialEq)]
-enum Target {
-    /// The configuration's `defaults:`.
-    Defaults,
-    /// The actor of this name.
-    Actor(String),
-}
-
-/// The settings `target` names in `config`, if it has them.
-fn settings<'a>(config: &'a Config, target: &Target) -> Option<&'a ActorSettings> {
-    match target {
-        Target::Defaults => Some(&config.defaults),
-        Target::Actor(name) => config.actors.get(name).map(|actor| &actor.settings),
-    }
-}
-
-/// The settings `target` names in `config`, to change.
-fn settings_mut<'a>(config: &'a mut Config, target: &Target) -> Option<&'a mut ActorSettings> {
-    match target {
-        Target::Defaults => Some(&mut config.defaults),
-        Target::Actor(name) => config.actors.get_mut(name).map(|actor| &mut actor.settings),
-    }
-}
-
-/// Sets `key` in `target`'s settings to `value`, or removes it for `None`.
-fn set(config: &mut Config, target: &Target, key: &str, value: Option<Value>) {
-    if let Some(settings) = settings_mut(config, target) {
-        match value {
-            Some(value) => settings.insert(key.to_string(), value),
-            None => settings.remove(key),
-        };
-    }
-}
-
-/// The model and temperature of the defaults and of each actor, for the
-/// next run, and a button that writes them to the configuration's file.
+/// The model and temperature of the defaults, of the players and their
+/// roles, and of each actor, and every prompt, for the next run, and a
+/// button that writes them to the configuration's file.
 #[component]
 fn Configuration(loaded: RwSignal<Option<Loaded>>) -> impl IntoView {
     let message = RwSignal::new(None::<Result<String, String>>);
@@ -157,24 +124,15 @@ fn Configuration(loaded: RwSignal<Option<Loaded>>) -> impl IntoView {
     // an edit does not take the focus from the field being edited.
     let rows = Memo::new(move |_| {
         loaded.with(|loaded| {
-            loaded.as_ref().map(|l| {
-                let actors = l.config.actors.iter().map(|(name, actor)| {
-                    (
-                        Target::Actor(name.clone()),
-                        name.clone(),
-                        actor.kind.clone(),
-                    )
-                });
-                std::iter::once((Target::Defaults, "defaults:".to_string(), String::new()))
-                    .chain(actors)
-                    .collect::<Vec<_>>()
-            })
+            loaded
+                .as_ref()
+                .map(|l| (l.config.players.is_some(), rows(&l.config)))
         })
     });
-    let edit = move |target: Target, key: &'static str, value: Option<Value>| {
+    let edit = move |change: &dyn Fn(&mut Config)| {
         loaded.update(|loaded| {
             if let Some(loaded) = loaded {
-                set(&mut loaded.config, &target, key, value);
+                change(&mut loaded.config);
             }
         });
         message.set(None);
@@ -189,6 +147,17 @@ fn Configuration(loaded: RwSignal<Option<Loaded>>) -> impl IntoView {
             }
         });
     };
+    let prompts = Memo::new(move |_| {
+        loaded.with(|l| {
+            let config = &l.as_ref()?.config;
+            let names = config.prompts.keys();
+            Some(
+                names
+                    .map(|name| (name.clone(), users(config, name)))
+                    .collect::<Vec<_>>(),
+            )
+        })
+    });
     let save = move |_| {
         let Some(config) = loaded.with_untracked(|l| l.as_ref().map(|l| l.config.clone())) else {
             return;
@@ -206,15 +175,15 @@ fn Configuration(loaded: RwSignal<Option<Loaded>>) -> impl IntoView {
             }
         });
     };
-    let row = move |(target, label, kind): (Target, String, String)| {
+    let row = move |Row {
+                        target,
+                        label,
+                        kind,
+                    }: Row,
+                    counted: bool| {
         let get = {
             let target = target.clone();
-            move |key: &str| {
-                loaded.with(|l| {
-                    l.as_ref()
-                        .and_then(|l| settings(&l.config, &target)?.get(key).cloned())
-                })
-            }
+            move |key: &str| loaded.with(|l| target.get(&l.as_ref()?.config, key).cloned())
         };
         let model = {
             let get = get.clone();
@@ -225,34 +194,43 @@ fn Configuration(loaded: RwSignal<Option<Loaded>>) -> impl IntoView {
                 .map(|v| v.to_string())
                 .unwrap_or_default()
         };
-        let unset = if target == Target::Defaults {
-            "Default model"
-        } else {
-            "From defaults"
+        let unset = target.otherwise();
+        let built_from = {
+            let target = target.clone();
+            move || {
+                let prompts = loaded.with(|l| Some(target.prompts(&l.as_ref()?.config)));
+                prompts
+                    .filter(|names: &Vec<String>| !names.is_empty())
+                    .map(|names| view! { <small>"Prompts: " {names.join(", ")}</small> })
+            }
         };
+        let count = counted.then(|| {
+            let cell = target
+                .counts()
+                .then(|| count_field(target.clone(), loaded, edit));
+            view! { <td>{cell}</td> }
+        });
         let on_model = {
             let target = target.clone();
             move |spec: Option<ModelSpec>| {
-                edit(
-                    target.clone(),
-                    "model",
-                    spec.map(|spec| serde_json::to_value(spec).unwrap_or_default()),
-                );
+                let model = spec.map(|spec| serde_json::to_value(spec).unwrap_or_default());
+                edit(&|config| target.set(config, "model", model.clone()));
             }
         };
         let on_temperature = move |ev| {
             let text = event_target_value(&ev);
             let text = text.trim();
             if text.is_empty() {
-                edit(target.clone(), "temperature", None);
+                edit(&|config| target.set(config, "temperature", None));
             } else if let Ok(t) = text.parse::<f64>() {
-                edit(target.clone(), "temperature", Some(json!(t)));
+                edit(&|config| target.set(config, "temperature", Some(json!(t))));
             }
         };
         view! {
             <tr>
-                <td>{label}</td>
+                <td>{label} {built_from}</td>
                 <td>{kind}</td>
+                {count}
                 <td><ModelPicker value=model on_change=on_model unset=unset /></td>
                 <td>
                     <input
@@ -272,12 +250,35 @@ fn Configuration(loaded: RwSignal<Option<Loaded>>) -> impl IntoView {
         <p>"From " <code>{move || loaded.with(|l| l.as_ref().map(|l| l.file.clone()))}</code></p>
         <table>
             <thead>
-                <tr><th></th><th>"Kind"</th><th>"Model"</th><th>"Temperature"</th></tr>
+                <tr>
+                    <th></th>
+                    <th>"Kind"</th>
+                    {move || {
+                        rows.get()
+                            .is_some_and(|(counted, _)| counted)
+                            .then(|| view! { <th>"Players"</th> })
+                    }}
+                    <th>"Model"</th>
+                    <th>"Temperature"</th>
+                </tr>
             </thead>
             <tbody>
-                {move || rows.get().map(|rows| rows.into_iter().map(row).collect_view())}
+                {move ||
+                    rows.get()
+                        .map(|(counted, rows)| {
+                            rows.into_iter().map(|r| row(r, counted)).collect_view()
+                        })
+                }
             </tbody>
         </table>
+        {move || {
+            prompts
+                .get()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(name, users)| prompt_field(name, users, loaded, edit))
+                .collect_view()
+        }}
         <p class="actions">
             <small>"Edits apply to the next run."</small>
             <span class="spacer"></span>
@@ -293,5 +294,99 @@ fn Configuration(loaded: RwSignal<Option<Loaded>>) -> impl IntoView {
                 "Save"
             </button>
         </p>
+    }
+}
+
+/// The prompt called `name`, in full, to edit, with the actors and roles
+/// built from it.
+fn prompt_field(
+    name: String,
+    users: Vec<String>,
+    loaded: RwSignal<Option<Loaded>>,
+    edit: impl Fn(&dyn Fn(&mut Config)) + 'static,
+) -> impl IntoView {
+    let kept = {
+        let name = name.clone();
+        move || {
+            loaded
+                .with(|l| l.as_ref()?.config.prompts.get(&name).cloned())
+                .unwrap_or_default()
+        }
+    };
+    // What is in the box differs from what is kept while a line being typed
+    // ends in a space, and must not be tidied under the reader's fingers.
+    let typed = StoredValue::new(untrack(&kept));
+    let shown = move || {
+        let kept = kept();
+        if typed.with_value(|typed| tidy(typed) != kept) {
+            typed.set_value(kept);
+        }
+        typed.get_value()
+    };
+    // At each key rather than when the box is left, as Escape closes the
+    // window without leaving it.
+    let on_input = {
+        let name = name.clone();
+        move |ev| {
+            let text = event_target_value(&ev);
+            typed.set_value(text.clone());
+            edit(&|config| {
+                config.prompts.insert(name.clone(), tidy(&text));
+            });
+        }
+    };
+    let users = if users.is_empty() {
+        "Used by nobody".to_owned()
+    } else {
+        format!("Used by {}", users.join(", "))
+    };
+    // Tall enough for the whole prompt, long lines folded.
+    let rows = typed.with_value(|text| {
+        let folded = text.lines().map(|line| 1 + line.chars().count() / 90);
+        folded.sum::<usize>().max(2)
+    });
+    view! {
+        <label class="field prompt">
+            <span><code>{name}</code> " " <small>{users}</small></span>
+            <textarea rows=rows.to_string() prop:value=shown on:input=on_input></textarea>
+        </label>
+    }
+}
+
+/// How many players `target` is for. A block's may be left empty, for the
+/// players the other blocks leave over.
+fn count_field(
+    target: Target,
+    loaded: RwSignal<Option<Loaded>>,
+    edit: impl Fn(&dyn Fn(&mut Config)) + 'static,
+) -> impl IntoView {
+    let count = {
+        let target = target.clone();
+        move || {
+            loaded
+                .with(|l| target.count(&l.as_ref()?.config))
+                .map(|n| n.to_string())
+                .unwrap_or_default()
+        }
+    };
+    let on_count = move |ev| {
+        let text = event_target_value(&ev);
+        let text = text.trim();
+        if text.is_empty() {
+            edit(&|config| target.set_count(config, None));
+        } else if let Ok(n) = text.parse::<usize>() {
+            edit(&|config| target.set_count(config, Some(n)));
+        }
+    };
+    view! {
+        <input
+            type="number"
+            step="1"
+            min="0"
+            class="count"
+            placeholder="the rest"
+            prop:value=count
+            on:change=on_count
+        />
     }
 }

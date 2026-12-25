@@ -1,4 +1,4 @@
-//! The [`Environment`]: one run of many actors, from start to stop.
+//! The [`Episode`]: one run of many actors, from start to stop.
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -15,10 +15,12 @@ use uuid::Uuid;
 
 use crate::actor::{Mailbox, RunServices, Timer};
 use crate::log::Logger;
-use crate::{Actor, ActorSettings, Config, Context, Event, Message};
+use crate::{
+    Actor, ActorSettings, Config, Context, Deal, Dealt, Event, Message, NoRoles, Players, Role,
+};
 
 /// What a program's builder is given to make one actor of a
-/// configuration (see [`Environment::from_config`]).
+/// configuration (see [`Episode::from_config`]).
 #[derive(Debug)]
 pub struct ActorSpec<'a> {
     /// The actor's name.
@@ -29,7 +31,9 @@ pub struct ActorSpec<'a> {
     /// [`Config::settings`]), for the kind to deserialize into its own
     /// type.
     pub settings: ActorSettings,
-    /// The whole configuration: its named prompts, and the other actors.
+    /// The whole configuration: its named prompts, and the other actors,
+    /// with any `players:` already made actors of (see
+    /// [`Config::with_deal`]).
     pub config: &'a Config,
 }
 
@@ -42,44 +46,94 @@ struct Entry {
 }
 
 /// Holds the actors of one run. Add every actor, then [`start`](Self::start).
-pub struct Environment {
+pub struct Episode {
     run: Uuid,
     /// What the actors were built from, for the log's `start` event.
     config: Option<Config>,
+    /// What its players were dealt, for the same event.
+    deal: Vec<Dealt>,
     entries: Vec<Entry>,
     logger: Logger,
 }
 
-impl Environment {
-    /// A new environment that writes its JSONL log to `log`.
+impl Episode {
+    /// A new episode that writes its JSONL log to `log`.
     pub fn new(log: impl Write + 'static) -> Self {
         let run = Uuid::new_v4();
         let logger = Logger::new(run, Box::new(log));
-        Environment {
+        Episode {
             run,
             config: None,
+            deal: Vec::new(),
             entries: Vec::new(),
             logger,
         }
     }
 
-    /// An environment holding the actors `config` describes, ready to
+    /// An episode holding the actors `config` describes, ready to
     /// start. `build` makes each actor from its [`ActorSpec`]: the kind its
     /// configuration names, and its settings merged with the defaults. The
     /// kinds are the program's own, such as an app's. The log's `start` event
     /// carries `config`.
     ///
+    /// Any `players:` are all alike. A game with roles uses
+    /// [`dealt`](Self::dealt).
+    ///
     /// # Errors
     ///
-    /// When `build` fails for an actor (the error names it), or two
-    /// actors have one name.
+    /// When `build` fails for an actor (the error names it), or the
+    /// configuration's `players:` have roles or are wrong in some other way
+    /// (see [`Players::new`]).
     pub fn from_config(
         config: &Config,
         build: impl Fn(&ActorSpec) -> anyhow::Result<Box<dyn Actor>>,
         log: impl Write + 'static,
     ) -> anyhow::Result<Self> {
-        let mut env = Environment::new(log);
-        env.config = Some(config.clone());
+        Self::dealt::<NoRoles>(config, |spec, _| build(spec), log)
+    }
+
+    /// As [`from_config`](Self::from_config), for a game whose players have
+    /// roles, which are dealt to them at random. `build` is handed the deal
+    /// too, for the actor that runs the game. The log's `start` event carries
+    /// `config` as it was written, and the deal.
+    ///
+    /// # Errors
+    ///
+    /// When `build` fails for an actor (the error names it), or the
+    /// configuration's `players:` are wrong, such as a role that is not one
+    /// of `R`'s (see [`Players::new`]).
+    pub fn dealt<R: Role>(
+        config: &Config,
+        build: impl Fn(&ActorSpec, &Deal<R>) -> anyhow::Result<Box<dyn Actor>>,
+        log: impl Write + 'static,
+    ) -> anyhow::Result<Self> {
+        let deal = Players::new(config)?.deal(&mut rand::rng());
+        Self::from_deal(config, &deal, build, log)
+    }
+
+    /// As [`dealt`](Self::dealt), with a deal already made.
+    ///
+    /// # Errors
+    ///
+    /// When `build` fails for an actor (the error names it), or `deal` is
+    /// not of `config`'s players.
+    pub fn from_deal<R: Role>(
+        config: &Config,
+        deal: &Deal<R>,
+        build: impl Fn(&ActorSpec, &Deal<R>) -> anyhow::Result<Box<dyn Actor>>,
+        log: impl Write + 'static,
+    ) -> anyhow::Result<Self> {
+        let count = config.players.as_ref().map_or(0, |players| players.count);
+        if deal.players().len() != count {
+            bail!(
+                "{} players were dealt, but the configuration has {count}",
+                deal.players().len()
+            );
+        }
+        let mut episode = Episode::new(log);
+        episode.config = Some(config.clone());
+        episode.deal = deal.logged();
+        let config = &config.with_deal(&episode.deal)?;
         for (name, actor) in &config.actors {
             let spec = ActorSpec {
                 name,
@@ -88,10 +142,10 @@ impl Environment {
                 settings: config.settings(name).unwrap_or_default(),
                 config,
             };
-            let built = build(&spec).with_context(|| format!("building actor {name:?}"))?;
-            env.add(name.clone(), built, actor.thoughts.clone())?;
+            let built = build(&spec, deal).with_context(|| format!("building actor {name:?}"))?;
+            episode.add(name.clone(), built, actor.thoughts.clone())?;
         }
-        Ok(env)
+        Ok(episode)
     }
 
     /// Calls `observer` with every event of the run as it happens, the
@@ -180,6 +234,7 @@ impl Environment {
 
         run.logger.event(Event::Start {
             config: self.config,
+            deal: self.deal,
         });
         for (ctx, inception) in contexts.iter().zip(inceptions) {
             for thought in inception {
