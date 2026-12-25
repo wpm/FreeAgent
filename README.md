@@ -75,10 +75,10 @@ The host's `secret` setting names the object; without it, the host's model picks
 A few werewolves hide among villagers. By night the werewolves choose a player to kill, a doctor protects a player, and a seer learns whether a player is a werewolf. By day everyone alive talks and votes on whom to banish. The villagers win once the last werewolf is dead, and the werewolves once they are as many as everyone else.
 
 ```sh
-cargo run -p free-agent-werewolf -- apps/werewolf/random.yaml --log game.jsonl
+cargo run -p free-agent-werewolf -- apps/werewolf/seven-players.yaml --log game.jsonl
 ```
 
-`random.yaml` is a game whose players have no model and vote at random, so it needs no key.
+`seven-players.yaml` has seven players on one model and needs an Anthropic API key, as Twenty Questions does. In `two-models.yaml` the werewolves have another model than the villagers, and each a prompt of its own. `random.yaml` is a game whose players have no model and vote at random, so it needs no key.
 
 The game is run by its environment, an actor that is code and has no model. Every word and every vote goes through it, and it passes each on to the players who may know of it. Talk and voting are open together from the start of each day and night. A vote closes once a majority has stood for 20 seconds, and voters may change their minds until then. The environment's `night`, `day` and `settle` settings change how long things take. Who has which role is dealt at random for every episode, and the log records the deal.
 
