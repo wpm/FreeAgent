@@ -14,6 +14,10 @@
 //! is ever blocked from speaking; the actor simply looks up before it
 //! speaks.
 //!
+//! With the setting `reconsider: false` it does not look up: it acts on the
+//! reply as it stands, and then calls the model again with the messages
+//! that arrived.
+//!
 //! ```mermaid
 //! stateDiagram-v2
 //!   [*] --> Idle
@@ -21,6 +25,7 @@
 //!   Calling --> Calling: message arrives (it waits)
 //!   Calling --> Deciding: model replies
 //!   Deciding --> Calling: messages arrived (log the draft, reconsider)
+//!   Deciding --> Calling: act on the tool calls, with messages waiting
 //!   Deciding --> Idle: act on the tool calls
 //! ```
 //!
@@ -43,6 +48,7 @@
 //!       model: claude-haiku-5-5
 //!     temperature: 1.0         # optional
 //!     max_tokens: 1024         # optional
+//!     reconsider: true         # optional
 //! ```
 //!
 //! Every reply must call a tool (`tool_choice: required`). Some models
@@ -111,6 +117,14 @@ pub struct LlmSettings {
     /// The most tokens a reply may have.
     #[serde(default)]
     pub max_tokens: Option<u32>,
+    /// Whether to throw a reply away and ask again when messages arrived
+    /// while the model was being called. It does unless told not to.
+    #[serde(default = "yes")]
+    pub reconsider: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// Builds `llm` actors, from the tools they may name.
@@ -211,6 +225,7 @@ impl Kind {
             model,
             temperature: settings.temperature,
             max_tokens: settings.max_tokens.unwrap_or(DEFAULT_MAX_TOKENS),
+            reconsider: settings.reconsider,
             chat,
             tools,
             state: RefCell::new(State::default()),
@@ -239,6 +254,7 @@ pub struct LlmActor {
     model: String,
     temperature: Option<f64>,
     max_tokens: u32,
+    reconsider: bool,
     chat: Box<dyn Chat>,
     tools: Vec<Box<dyn Tool>>,
     state: RefCell<State>,
@@ -339,9 +355,11 @@ impl LlmActor {
         system
     }
 
+    /// The tools on offer now.
     fn specs(&self) -> Vec<ToolSpec> {
         self.tools
             .iter()
+            .filter(|t| t.offered())
             .map(|t| ToolSpec {
                 name: t.name().to_owned(),
                 description: t.description(),
@@ -383,10 +401,10 @@ impl LlmActor {
         }
     }
 
-    /// Calls the model with the transcript as it stands.
-    async fn ask(&self, ctx: &Context<'_>) -> anyhow::Result<Reply> {
+    /// Calls the model with the transcript as it stands and the tools
+    /// `tools`.
+    async fn ask(&self, ctx: &Context<'_>, tools: &[ToolSpec]) -> anyhow::Result<Reply> {
         let system = self.system(ctx.name());
-        let tools = self.specs();
         loop {
             let (turns, tool_choice) = {
                 let state = self.state.borrow();
@@ -396,7 +414,7 @@ impl LlmActor {
                 model: &self.model,
                 system: &system,
                 turns: &turns,
-                tools: &tools,
+                tools,
                 tool_choice,
                 temperature: None, // `complete` fills it in
                 max_tokens: self.max_tokens,
@@ -425,7 +443,11 @@ impl LlmActor {
                 let waiting: Vec<Turn> = state.waiting.drain(..).map(|(_, t)| t).collect();
                 state.history.extend(waiting);
             }
-            let reply = self.ask(ctx).await?;
+            for tool in &self.tools {
+                tool.asking();
+            }
+            let offered = self.specs();
+            let reply = self.ask(ctx, &offered).await?;
             let arrived: Vec<String> = self
                 .state
                 .borrow()
@@ -433,17 +455,22 @@ impl LlmActor {
                 .iter()
                 .map(|(id, _)| id.clone())
                 .collect();
-            if !arrived.is_empty() {
+            if self.reconsider && !arrived.is_empty() {
                 ctx.log(json!({ "reconsider": { "draft": reply, "arrived": arrived } }));
                 continue;
             }
             if reply.tool_calls.is_empty() {
                 ctx.log(json!({ "no_tool_call": reply }));
                 nudges += 1;
-                if nudges > MAX_NUDGES {
-                    return Ok(());
-                }
                 let mut state = self.state.borrow_mut();
+                if nudges > MAX_NUDGES {
+                    if state.waiting.is_empty() {
+                        return Ok(());
+                    }
+                    // Whatever was said during the call is still heard.
+                    nudges = 0;
+                    continue;
+                }
                 state.history.push(Turn::Assistant {
                     content: reply.text,
                     tool_calls: vec![],
@@ -462,6 +489,9 @@ impl LlmActor {
             for call in &reply.tool_calls {
                 ctx.log(json!({ "tool_call": call }));
                 let result = match self.tools.iter().find(|t| t.name() == call.name) {
+                    Some(tool) if !offered.iter().any(|o| o.name == tool.name()) => {
+                        ToolResult::again(format!("{} is not available now.", tool.name()))
+                    }
                     Some(tool) => {
                         let tc = self.tool_context(ctx, tool.name());
                         tool.call(call.arguments.clone(), &tc).await?
