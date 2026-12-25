@@ -45,7 +45,7 @@
 //!   alice:
 //!     kind: llm
 //!     prompt: [friendly]       # names from prompts:, joined in order
-//!     tools: [say, wait]       # say, wait and think, or tools an app registers
+//!     tools: [say, wait]       # say, wait, think, speak and vote, or an app's own
 //!     model:                   # usually in defaults:
 //!       endpoint: { base_url: https://api.anthropic.com/v1, key_name: ANTHROPIC_API_KEY }
 //!       model: claude-haiku-5-5
@@ -84,6 +84,7 @@ pub use chat::{Chat, ChatError, Http, Reply, Request, ToolCall, ToolChoice, Tool
 pub use record::{Added, ModelCall, Outcome};
 pub use tool::{MakeTool, Say, Think, Tool, ToolContext, ToolResult, Wait};
 
+use crate::social::Told;
 use crate::{Actor, ActorSpec, Context, Message};
 
 /// The name of the kind.
@@ -148,7 +149,8 @@ impl Default for Kind {
 }
 
 impl Kind {
-    /// The kind with the built-in tools: `say`, `wait` and `think`.
+    /// The kind with the built-in tools: `say`, `wait`, `think`, `speak`
+    /// and `vote`.
     pub fn new() -> Self {
         Self::default()
     }
@@ -305,17 +307,27 @@ impl Default for State {
 }
 
 /// How a message reads in the transcript: `[bob, bob/4] text`, or for a
-/// thought `[thought, alice/1] text`. A string payload is its text; any
-/// other payload is written as JSON.
+/// thought `[thought, alice/1] text`. A string payload is its text; what a
+/// game's environment tells its players ([`Told`]) is its words, from the
+/// player who spoke them if one did; any other payload is written as JSON.
 pub fn label(message: &Message) -> String {
-    let who = if message.is_thought() {
-        "thought"
-    } else {
-        &message.from
+    let told = Told::read(&message.payload);
+    let who = match &told {
+        _ if message.is_thought() => "thought".to_owned(),
+        Some(Told {
+            speaker: Some(speaker),
+            discussion,
+            ..
+        }) => match discussion {
+            Some(discussion) => format!("{speaker} in {discussion}"),
+            None => speaker.clone(),
+        },
+        _ => message.from.clone(),
     };
-    let text = match &message.payload {
-        Value::String(text) => text.clone(),
-        other => other.to_string(),
+    let text = match (&message.payload, told) {
+        (Value::String(text), _) => text.clone(),
+        (_, Some(told)) => told.words(),
+        (other, None) => other.to_string(),
     };
     format!("[{who}, {}] {text}", message.id)
 }

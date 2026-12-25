@@ -31,7 +31,7 @@ flowchart TB
   GUI -. hosts .-> UI
 ```
 
-- **`core/`** is the library, `free-agent`: actors, the episode that runs them, and the JSONL log. Its `llm` module is an actor that is a prompt and acts through tools. Its `models` module holds Free Agent's settings for `model-discovery`.
+- **`core/`** is the library, `free-agent`: actors, the episode that runs them, and the JSONL log. Its `llm` module is an actor that is a prompt and acts through tools. Its `social` module has the discussions and votes that social games are made of. Its `models` module holds Free Agent's settings for `model-discovery`.
 - **`model-discovery/`** finds the models OpenAI-compatible endpoints offer and remembers the user's choice. It knows nothing of Free Agent and is meant to be released on its own.
 - **`types/`** is `free-agent-types`, the data the core shares with the front end. It builds for wasm32; the core is native only and re-exports it.
 - **`apps/<app>/`** is one app, its own crate: its kinds of actor (`KINDS` and `build`) and its own CLI. Its configuration files live beside it. Apps share no CLI code yet; that may be factored out once there are more of them.

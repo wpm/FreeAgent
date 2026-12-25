@@ -1,5 +1,7 @@
 //! What an LLM actor's model can do: the [`Tool`] trait, and the tools
-//! every LLM actor may be given: [`Say`], [`Wait`] and [`Think`].
+//! every LLM actor may be given: [`Say`], [`Wait`] and [`Think`]. The
+//! [`social`](crate::social) module has two more, for players of social
+//! games.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -10,6 +12,7 @@ use serde_json::{Value, json};
 
 use super::LlmActor;
 use super::chat::{Request, ToolChoice, Turn};
+use crate::social::{CastVote, Speak};
 use crate::{ActorSpec, Context, Message};
 
 /// Something an LLM actor's model may call. A tool is the actor's own and
@@ -204,12 +207,15 @@ impl ToolContext<'_> {
 /// Makes a tool for the actor `spec` describes, from its settings.
 pub type MakeTool = fn(&ActorSpec) -> anyhow::Result<Box<dyn Tool>>;
 
-/// The tools every LLM actor may name: `say`, `wait` and `think`.
+/// The tools every LLM actor may name: `say`, `wait`, `think`, and for
+/// social games `speak` and `vote`.
 pub(crate) fn builtin() -> BTreeMap<String, MakeTool> {
     let mut tools: BTreeMap<String, MakeTool> = BTreeMap::new();
     tools.insert("say".into(), |_| Ok(Box::new(Say)));
     tools.insert("wait".into(), |_| Ok(Box::new(Wait)));
     tools.insert("think".into(), |_| Ok(Box::new(Think)));
+    tools.insert("speak".into(), |_| Ok(Box::new(Speak::default())));
+    tools.insert("vote".into(), |_| Ok(Box::new(CastVote::default())));
     tools
 }
 

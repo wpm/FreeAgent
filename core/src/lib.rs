@@ -21,6 +21,9 @@
 //! the `model-discovery` crate; the [`models`] module holds Free Agent's
 //! settings for it.
 //!
+//! The [`social`] module has the talk and the votes that social games are
+//! made of.
+//!
 //! # Example
 //!
 //! An echo actor that answers every message with its own payload, and a
@@ -77,6 +80,7 @@ mod log;
 pub mod models;
 pub mod names;
 pub mod players;
+pub mod social;
 
 pub use actor::{Actor, Context, to};
 pub use episode::{ActorSpec, Episode};
