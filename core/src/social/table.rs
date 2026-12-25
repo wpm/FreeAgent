@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::ballot::{Ballot, Closed, Decision, How, Reveal, Standing, Votes, What, count, most};
-use super::{Act, Change, Choice, Counted, Told, Vote, in_words};
+use super::{Act, Cast, Change, Choice, Seen, Told, Vote, count_in_words, in_words};
 use crate::{Context, Message};
 
 /// A discussion to be opened.
@@ -320,7 +320,7 @@ impl Table {
             let counts = count(&closed.votes);
             let (words, votes) = match what {
                 What::Votes => (each_in_words(&closed.votes), Some(closed.votes.clone())),
-                What::Counts => (counts_in_words(&counts), None),
+                What::Counts => (count_in_words(&counts), None),
             };
             let words = format!("The vote is over. {words}");
             let everyone = self.is_everyone(to);
@@ -411,11 +411,22 @@ impl Table {
         let mut to = discussion.listeners.clone();
         to.remove(speaker);
         if !to.is_empty() {
+            // What only some of the game hear is private to them.
+            let public = self
+                .everyone
+                .iter()
+                .all(|player| player == speaker || to.contains(player));
+            let (said, private) = if public {
+                (text.clone(), String::new())
+            } else {
+                (String::new(), text.clone())
+            };
             let told = Told {
                 speaker: Some(speaker.clone()),
                 discussion: (self.discussions.len() > 1).then(|| id.clone()),
-                text: text.clone(),
-                ..Told::default()
+                text: said,
+                private,
+                changes: Vec::new(),
             };
             ctx.send(Some(to), told)?;
         }
@@ -501,9 +512,31 @@ impl Table {
         Ok(Heard::Voted { ballot: id, voter })
     }
 
-    /// Tells those who may see it of a vote just cast.
+    /// Logs a vote just cast, and tells those who may see it.
     fn reveal_vote(&self, id: &str, vote: Vote, ctx: &Context) -> anyhow::Result<()> {
         let ballot = &self.ballots[id];
+        let count = count(&ballot.votes);
+        let seen_by = match &ballot.rules.reveal {
+            Reveal::AsCast {
+                to,
+                what: What::Votes,
+            } if self.is_everyone(to) => Seen::Everyone,
+            Reveal::AsCast {
+                to,
+                what: What::Votes,
+            } => Seen::Only(to.iter().filter(|p| **p != vote.voter).cloned().collect()),
+            Reveal::AsCast {
+                what: What::Counts, ..
+            }
+            | Reveal::AtClose { .. }
+            | Reveal::Never => Seen::Only(BTreeSet::new()),
+        };
+        ctx.log(json!({ "voted": Cast {
+            ballot: id.to_owned(),
+            vote: vote.clone(),
+            count: count.clone(),
+            seen_by,
+        }}));
         let Reveal::AsCast { to, what } = &ballot.rules.reveal else {
             return Ok(());
         };
@@ -513,7 +546,6 @@ impl Table {
         if to.is_empty() {
             return Ok(());
         }
-        let count = count(&ballot.votes);
         let mut words = match (what, &vote.choice) {
             (What::Votes, Some(choice)) => {
                 format!("{} votes for {}.", vote.voter, in_words(choice))
@@ -522,7 +554,7 @@ impl Table {
             (What::Counts, _) => "The votes have changed.".to_owned(),
         };
         words.push(' ');
-        words.push_str(&counts_in_words(&count));
+        words.push_str(&count_in_words(&count));
         if ballot.decision.is_some() && !ballot.rules.settle.is_zero() {
             words.push_str(&format!(
                 " That decides the vote, which closes in {} unless it changes.",
@@ -623,19 +655,6 @@ fn dropped(message: &Message, why: String, ctx: &Context) -> Heard {
 /// A duration as the log has it.
 fn millis(duration: Duration) -> u64 {
     u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
-}
-
-fn counts_in_words(counts: &[Counted]) -> String {
-    if counts.is_empty() {
-        return "There are no votes now.".to_owned();
-    }
-    let words: Vec<String> = counts
-        .iter()
-        .map(|c| format!("{} {}", in_words(&c.choice), c.votes))
-        .collect();
-    // A choice of several options has commas of its own.
-    let single = counts.iter().all(|c| c.choice.len() == 1);
-    format!("{}.", words.join(if single { ", " } else { "; " }))
 }
 
 fn each_in_words(votes: &Votes) -> String {

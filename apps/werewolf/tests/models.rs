@@ -222,7 +222,7 @@ impl Ended {
             }
             let wolves = to.iter().all(|name| self.is_wolf(name));
             if told.speaker.is_some() {
-                assert_eq!(told.text.contains(HOWL), by_night, "{told:?}");
+                assert_eq!(told.words().contains(HOWL), by_night, "{told:?}");
                 assert!(wolves || !by_night, "{told:?} to {to:?}");
             }
             for change in &told.changes {

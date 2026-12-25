@@ -156,9 +156,15 @@ impl Kind {
     }
 
     /// Lets actors name the tool `name`, made by `make`.
+    ///
+    /// # Panics
+    ///
+    /// When there is already a tool called `name`. That is a mistake in the
+    /// program, which may put together the tools of several apps.
     #[must_use]
     pub fn tool(mut self, name: &str, make: MakeTool) -> Self {
-        self.tools.insert(name.to_owned(), make);
+        let before = self.tools.insert(name.to_owned(), make);
+        assert!(before.is_none(), "there are two tools called {name:?}");
         self
     }
 

@@ -104,8 +104,6 @@ struct State {
     alive: BTreeSet<String>,
     /// Which night, and the day after it, this is.
     round: u32,
-    /// What each seer has learned.
-    findings: BTreeMap<String, BTreeMap<String, Side>>,
     seed: u64,
     rng: StdRng,
 }
@@ -343,8 +341,6 @@ impl Night {
                     let side = state.roles[player].side();
                     ctx.log(json!({ "finding": { "seer": seer, "player": player, "side": side } }));
                     state.table.whisper(&seer, words::finding(player, side));
-                    let findings = state.findings.entry(seer).or_default();
-                    findings.insert(player.to_owned(), side);
                 }
             }
             None => {}
@@ -458,7 +454,6 @@ impl Werewolf {
             roles,
             alive,
             round: 0,
-            findings: BTreeMap::new(),
             seed,
             rng: StdRng::seed_from_u64(seed),
         };

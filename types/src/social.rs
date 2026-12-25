@@ -57,7 +57,7 @@ pub struct Told {
     /// The discussion a player spoke in, when more than one is open.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub discussion: Option<String>,
-    /// Words that are the same for everyone in the game.
+    /// Words that everyone in the game is told.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub text: String,
     /// Words for this message's recipients alone.
@@ -147,6 +147,52 @@ pub struct Vote {
     pub voter: String,
     /// For what; `null` when the vote was taken back.
     pub choice: Option<Choice>,
+}
+
+/// A vote as the log has it, once it counts: a `log` event of the
+/// environment's whose data is `{ "voted": … }`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Cast {
+    /// The ballot's id.
+    pub ballot: String,
+    /// Who voted, and for what.
+    #[serde(flatten)]
+    pub vote: Vote,
+    /// Every choice that now has votes, and how many, most first.
+    pub count: Vec<Counted>,
+    /// Who sees this vote as it is cast, besides its voter.
+    pub seen_by: Seen,
+}
+
+/// Who sees something.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Seen {
+    /// Everyone in the game.
+    Everyone,
+    /// These players alone, or nobody.
+    Only(BTreeSet<String>),
+}
+
+impl Cast {
+    /// The vote in a `log` event's `data`, if it is one.
+    pub fn read(data: &Value) -> Option<Self> {
+        Self::deserialize(data.get("voted")?).ok()
+    }
+}
+
+/// `count` for people to read: `Bob 2, Carol 1.`
+pub fn count_in_words(count: &[Counted]) -> String {
+    if count.is_empty() {
+        return "There are no votes now.".to_owned();
+    }
+    let words: Vec<String> = count
+        .iter()
+        .map(|c| format!("{} {}", in_words(&c.choice), c.votes))
+        .collect();
+    // A choice of several options has commas of its own.
+    let single = count.iter().all(|c| c.choice.len() == 1);
+    format!("{}.", words.join(if single { ", " } else { "; " }))
 }
 
 /// How many votes one choice has.

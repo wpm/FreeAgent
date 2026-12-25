@@ -16,7 +16,8 @@
 //! The rules in code say what players can do. What they had better do, such
 //! as talking before they vote, is for their prompts to say.
 //!
-//! It runs from the command line (`werewolf game.yaml --log game.jsonl`).
+//! It runs from the command line (`werewolf game.yaml --log game.jsonl`), or
+//! in the Free Agent desktop app.
 
 pub mod game;
 mod role;
@@ -25,7 +26,7 @@ mod words;
 use std::io::Write;
 
 use free_agent::social::{RANDOM, Random};
-use free_agent::{Actor, ActorSpec, Config, Deal, Episode, Players, llm};
+use free_agent::{Actor, ActorSpec, Config, Deal, Episode, llm};
 
 pub use role::{Role, Side};
 
@@ -57,9 +58,7 @@ pub fn build(spec: &ActorSpec, deal: &Deal<Role>) -> anyhow::Result<Box<dyn Acto
 /// # Errors
 ///
 /// When the configuration's `players:` are wrong, such as a role that is
-/// not a [`Role`] (see [`Players::new`]), or an actor cannot be built (see
-/// [`build`]).
+/// not a [`Role`], or an actor cannot be built (see [`build`]).
 pub fn episode(config: &Config, log: impl Write + 'static) -> anyhow::Result<Episode> {
-    let deal = Players::<Role>::new(config)?.deal(&mut rand::rng());
-    Episode::from_deal(config, &deal, build, log)
+    Episode::dealt(config, build, log)
 }

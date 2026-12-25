@@ -76,8 +76,8 @@ impl Episode {
     /// kinds are the program's own, such as an app's. The log's `start` event
     /// carries `config`.
     ///
-    /// Any `players:` are all alike. A game with roles deals them first, and
-    /// uses [`from_deal`](Self::from_deal).
+    /// Any `players:` are all alike. A game with roles uses
+    /// [`dealt`](Self::dealt).
     ///
     /// # Errors
     ///
@@ -89,14 +89,29 @@ impl Episode {
         build: impl Fn(&ActorSpec) -> anyhow::Result<Box<dyn Actor>>,
         log: impl Write + 'static,
     ) -> anyhow::Result<Self> {
-        let deal = Players::<NoRoles>::new(config)?.deal(&mut rand::rng());
-        Self::from_deal(config, &deal, |spec, _| build(spec), log)
+        Self::dealt::<NoRoles>(config, |spec, _| build(spec), log)
     }
 
-    /// As [`from_config`](Self::from_config), for a game with roles, which
-    /// `deal` gives to `config`'s players. `build` is handed the deal too,
-    /// for the actor that runs the game. The log's `start` event carries
+    /// As [`from_config`](Self::from_config), for a game whose players have
+    /// roles, which are dealt to them at random. `build` is handed the deal
+    /// too, for the actor that runs the game. The log's `start` event carries
     /// `config` as it was written, and the deal.
+    ///
+    /// # Errors
+    ///
+    /// When `build` fails for an actor (the error names it), or the
+    /// configuration's `players:` are wrong, such as a role that is not one
+    /// of `R`'s (see [`Players::new`]).
+    pub fn dealt<R: Role>(
+        config: &Config,
+        build: impl Fn(&ActorSpec, &Deal<R>) -> anyhow::Result<Box<dyn Actor>>,
+        log: impl Write + 'static,
+    ) -> anyhow::Result<Self> {
+        let deal = Players::new(config)?.deal(&mut rand::rng());
+        Self::from_deal(config, &deal, build, log)
+    }
+
+    /// As [`dealt`](Self::dealt), with a deal already made.
     ///
     /// # Errors
     ///

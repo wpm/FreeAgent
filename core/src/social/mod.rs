@@ -104,7 +104,9 @@ pub use ballot::{
     Ballot, Closed, Decided, Decision, How, Options, Reveal, SETTLE, Standing, Votes, What,
     all_agree, count, everyone_voted, majority, most,
 };
-pub use free_agent_types::social::{Act, Change, Choice, Counted, Told, Vote, in_words};
+pub use free_agent_types::social::{
+    Act, Cast, Change, Choice, Counted, Seen, Told, Vote, count_in_words, in_words,
+};
 pub use random::{RANDOM, Random};
 pub use table::{Discussion, Heard, Table};
 pub use tools::{CastVote, Speak};

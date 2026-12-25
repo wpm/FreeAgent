@@ -119,9 +119,10 @@ impl Shown {
         if let Some(placed) = started(event) {
             self.start(placed);
         }
-        let entry = self.teller.try_update_value(|teller| teller.event(event));
-        if let Some(Some(entry)) = entry {
-            self.push([entry]);
+        let entries = self.teller.try_update_value(|teller| teller.event(event));
+        // Most events show nothing, and need no drawing.
+        if let Some(entries) = entries.filter(|entries| !entries.is_empty()) {
+            self.push(entries);
         }
     }
 

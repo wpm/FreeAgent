@@ -7,6 +7,8 @@ use anyhow::{Context as _, bail};
 use free_agent::{Config, Event, LoggedRun};
 use serde::{Deserialize, Serialize};
 
+use crate::kinds;
+
 /// The extensions of configuration files.
 pub const CONFIGURATION: &[&str] = &["yaml", "yml"];
 /// The extension of run logs.
@@ -78,8 +80,15 @@ pub fn save(path: &Path, config: Config) -> anyhow::Result<Loaded> {
 }
 
 /// Reads the file at `path`, whichever kind its extension says it is. The
-/// error names the file and says what is wrong with it.
+/// error names the file and says what is wrong with it, such as a role that
+/// the configuration's game does not have.
 pub fn read(path: &Path) -> anyhow::Result<Opened> {
+    let opened = parse(path)?;
+    kinds::check(&opened.loaded.config).with_context(|| path.display().to_string())?;
+    Ok(opened)
+}
+
+fn parse(path: &Path) -> anyhow::Result<Opened> {
     if has_extension(path, CONFIGURATION) {
         let loaded = Loaded {
             file: name(path),
@@ -189,6 +198,10 @@ mod tests {
             ("empty.jsonl", ""),
             ("config-as-log.jsonl", "actors: { a: { kind: asker } }"),
             ("notes.txt", "actors: { a: { kind: asker } }"),
+            (
+                "avalon.yaml",
+                "players: { count: 2, kind: random, roles: { merlin: {} } }\nactors: { e: { kind: werewolf } }",
+            ),
         ] {
             let path = folder.path().join(name);
             std::fs::write(&path, text).unwrap();

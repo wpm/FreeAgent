@@ -113,7 +113,7 @@ pub(crate) fn evening(banished: Option<&str>) -> String {
 }
 
 /// A dead player's last message.
-pub(crate) const DEAD: &str = "You are dead. The game goes on without you.";
+pub(crate) const DEAD: &str = "You are dead, and out of the game.";
 
 /// The end of the game.
 pub(crate) fn over(winner: Side) -> String {
