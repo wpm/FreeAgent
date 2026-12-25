@@ -248,7 +248,7 @@ async fn the_village_finds_both_werewolves() {
         "Eve was killed in the night.\n\
          Day 1 begins. Everyone may talk and vote. Whom does the village banish? \
          The day ends in 1m at the latest.\n\
-         You are dead. The game goes on without you."
+         You are dead, and out of the game."
     );
     let last = ended.events.iter().rev().find_map(|event| match event {
         Event::Send { message, .. } => Told::read(&message.payload),

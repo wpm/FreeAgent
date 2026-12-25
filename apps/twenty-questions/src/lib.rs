@@ -23,10 +23,14 @@ use free_agent::{Actor, ActorSpec, llm};
 /// The kinds of actor a Twenty Questions configuration can name.
 pub const KINDS: &[&str] = &[llm::KIND];
 
-/// The `llm` kind with the `classify` tool, for a program to add to
-/// before building.
+/// `kind` with this app's own tool, `classify`, too.
+pub fn add_tools(kind: llm::Kind) -> llm::Kind {
+    kind.tool("classify", classify::make)
+}
+
+/// The `llm` kind with the `classify` tool.
 pub fn kind() -> llm::Kind {
-    llm::Kind::new().tool("classify", classify::make)
+    add_tools(llm::Kind::new())
 }
 
 /// Builds an actor of one of [`KINDS`].

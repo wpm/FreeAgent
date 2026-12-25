@@ -12,12 +12,12 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use anyhow::Context as _;
-use free_agent::{Config, Episode, Event};
+use free_agent::{Config, Event};
 use model_discovery::ModelSpec;
 use serde_json::Value;
 use tokio::sync::oneshot;
 
-use crate::kinds::build;
+use crate::kinds;
 
 /// A running episode. Dropping it, or calling [`stop`](Self::stop), stops
 /// the episode.
@@ -97,11 +97,10 @@ pub fn start(
                 .map_err(anyhow::Error::from)
                 .and_then(|runtime| {
                     runtime.block_on(async {
-                        let mut episode =
-                            Episode::from_config(&config, build, file).inspect_err(|_| {
-                                // Nothing ran, so there is nothing to keep.
-                                let _ = std::fs::remove_file(&log);
-                            })?;
+                        let mut episode = kinds::episode(&config, file).inspect_err(|_| {
+                            // Nothing ran, so there is nothing to keep.
+                            let _ = std::fs::remove_file(&log);
+                        })?;
                         episode.observe(on_event);
                         episode
                             .start(async {

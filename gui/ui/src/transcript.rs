@@ -1,7 +1,10 @@
 //! What the transcript says of a run, from its events. A live run and one
 //! loaded from its log become entries here alike, so they look the same.
 
-use free_agent_types::Event;
+use std::collections::BTreeSet;
+
+use free_agent_types::social::{Act, Cast, Change, Seen, Told, count_in_words, in_words};
+use free_agent_types::{Event, Message};
 
 use crate::layout::{announcement, balloon_text};
 
@@ -9,7 +12,7 @@ use crate::layout::{announcement, balloon_text};
 pub const NOTICE: &str = "notice";
 
 /// The name of the entries that announce something, such as a change in
-/// the game.
+/// the game, or what a game's environment says.
 pub const ANNOUNCE: &str = "announce";
 
 /// One entry of the transcript.
@@ -28,11 +31,60 @@ impl Entry {
             text,
         }
     }
+
+    fn announce(text: String) -> Self {
+        Self {
+            name: ANNOUNCE.into(),
+            text,
+        }
+    }
+}
+
+/// `text`, marked as private to `names`, or to whoever says it if there are
+/// none.
+fn private(names: &BTreeSet<String>, text: &str) -> String {
+    if names.is_empty() {
+        return format!("*Private*\n\n{text}");
+    }
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    format!("*Private: {}*\n\n{text}", names.join(", "))
+}
+
+/// The environment's words as Markdown that keeps their lines.
+fn lines(text: &str) -> String {
+    text.replace('\n', "\n\n")
+}
+
+/// What the balloon of a player who voted says: the vote, how the ballot
+/// stands with it, and who else sees it.
+fn vote_text(cast: &Cast) -> String {
+    let unseen = matches!(&cast.seen_by, Seen::Only(names) if names.is_empty());
+    let mut text = match &cast.vote.choice {
+        Some(choice) if unseen => format!("Chooses **{}**.", in_words(choice)),
+        Some(choice) => format!("Votes for **{}**.", in_words(choice)),
+        None => "Takes the vote back.".to_owned(),
+    };
+    // The count of a lone vote says nothing new.
+    if cast.vote.choice.is_none() || cast.count.iter().map(|c| c.votes).sum::<usize>() > 1 {
+        text = format!("{text} *{}*", count_in_words(&cast.count));
+    }
+    match &cast.seen_by {
+        Seen::Everyone => text,
+        Seen::Only(names) => private(names, &text),
+    }
 }
 
 /// Turns one run's events into entries, in order.
+///
+/// Players of a social game talk and vote through its environment. What
+/// each sends there is not shown; what the environment passes on is, as the
+/// player's own words, so what is on screen is what was heard. A vote is
+/// shown once it counts.
 #[derive(Clone, Default)]
 pub struct Teller {
+    /// What the environment has just told everyone. It sends each of them a
+    /// message with the same words, one after another.
+    told: Option<String>,
     /// Whether an event has said how the run ended.
     ended: bool,
     /// Whether an event has said that it failed.
@@ -40,17 +92,66 @@ pub struct Teller {
 }
 
 impl Teller {
-    /// The entry for the run's next event, if it shows.
-    pub fn event(&mut self, event: &Event) -> Option<Entry> {
-        match event {
-            Event::Send { message, .. } => balloon_text(message).map(|text| Entry {
+    /// The entries for the run's next event: none, if it does not show.
+    pub fn event(&mut self, event: &Event) -> Vec<Entry> {
+        if let Event::Send {
+            message,
+            recipients,
+        } = event
+        {
+            return self.send(message, recipients);
+        }
+        self.told = None;
+        self.other(event).into_iter().collect()
+    }
+
+    fn send(&mut self, message: &Message, recipients: &BTreeSet<String>) -> Vec<Entry> {
+        if message.is_thought() || Act::read(&message.payload).is_some() {
+            return Vec::new();
+        }
+        let Some(told) = Told::read(&message.payload) else {
+            let entry = balloon_text(message).map(|text| Entry {
                 name: message.from.clone(),
                 text,
-            }),
-            Event::Log { .. } => announcement(event).map(|text| Entry {
-                name: ANNOUNCE.into(),
-                text: text.into(),
-            }),
+            });
+            return entry.into_iter().collect();
+        };
+        if let Some(name) = told.speaker {
+            let text = if told.private.is_empty() {
+                told.text
+            } else {
+                private(recipients, &told.private)
+            };
+            return vec![Entry { name, text }];
+        }
+        if told
+            .changes
+            .iter()
+            .any(|c| matches!(c, Change::Voted { .. }))
+        {
+            // The voter's own balloon has it.
+            return Vec::new();
+        }
+        let mut entries = Vec::new();
+        if !told.text.is_empty() && self.told.as_ref() != Some(&told.text) {
+            entries.push(Entry::announce(lines(&told.text)));
+            self.told = Some(told.text);
+        }
+        if !told.private.is_empty() {
+            entries.push(Entry::announce(private(recipients, &lines(&told.private))));
+        }
+        entries
+    }
+
+    fn other(&mut self, event: &Event) -> Option<Entry> {
+        match event {
+            Event::Log { data, .. } => match Cast::read(data) {
+                Some(cast) => Some(Entry {
+                    text: vote_text(&cast),
+                    name: cast.vote.voter,
+                }),
+                None => announcement(event).map(|text| Entry::announce(text.into())),
+            },
             Event::Error { actor, id, error } => {
                 self.ended = true;
                 self.failed = true;
@@ -65,7 +166,10 @@ impl Teller {
                     None => "*The episode was stopped.*".into(),
                 }))
             }
-            Event::Start { .. } | Event::Deliver { .. } | Event::Timer { .. } => None,
+            Event::Start { .. }
+            | Event::Send { .. }
+            | Event::Deliver { .. }
+            | Event::Timer { .. } => None,
         }
     }
 
@@ -89,7 +193,7 @@ impl Teller {
 /// Every entry of a run that is over, whose log is at `log`.
 pub fn entries(events: &[Event], log: &str) -> Vec<Entry> {
     let mut teller = Teller::default();
-    let mut all: Vec<Entry> = events.iter().filter_map(|e| teller.event(e)).collect();
+    let mut all: Vec<Entry> = events.iter().flat_map(|e| teller.event(e)).collect();
     all.extend(teller.finish(log));
     all
 }
@@ -135,6 +239,60 @@ mod tests {
                 row("host", "Hello."),
                 row(NOTICE, "*host stopped the episode.*"),
                 row(NOTICE, "*Log: `run.jsonl`*"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_social_game_shows_what_was_heard_once_and_marks_what_was_private() {
+        let send = |from: &str, to: &[&str], payload: serde_json::Value| {
+            json!({ "event": "send", "recipients": to,
+                "message": { "id": "m/1", "from": from, "to": to, "payload": payload } })
+        };
+        let voted = |voter: &str, choice, seen_by| {
+            json!({ "event": "log", "actor": "env", "data": { "voted": {
+                "ballot": "b-1", "voter": voter, "choice": choice, "seen_by": seen_by,
+                "count": [{ "choice": ["Bob"], "votes": 2 }, { "choice": ["Eve"], "votes": 1 }],
+            } } })
+        };
+        let run = events(json!([
+            { "event": "start" },
+            // The same words for everyone are one entry.
+            send("env", &["Alice"], json!({ "text": "Night.\nHush.", "private": "You are a wolf." })),
+            send("env", &["Bob", "Eve"], json!({ "text": "Night.\nHush." })),
+            // What a player sends the environment is not shown, but what is
+            // passed on is.
+            send("Alice", &["env"], json!({ "speak": { "discussion": "d-1", "text": "Bob?" } })),
+            send("env", &["Carol"], json!({ "speaker": "Alice", "private": "Bob?" })),
+            send("env", &["Bob", "Carol"], json!({ "speaker": "Alice", "text": "Morning!" })),
+            // A vote that did not count is not shown.
+            send("Bob", &["env"], json!({ "vote": { "ballot": "b-0", "choice": ["Eve"] } })),
+            voted("Bob", json!(["Eve"]), json!("everyone")),
+            send("env", &["Alice", "Eve"], json!({ "text": "Bob votes for Eve.", "changes": [
+                { "voted": { "ballot": "b-1", "vote": { "voter": "Bob", "choice": ["Eve"] }, "count": [] } },
+            ] })),
+            voted("Alice", json!(["Bob"]), json!({ "only": ["Carol"] })),
+            voted("Eve", json!(["Bob"]), json!({ "only": [] })),
+            voted("Bob", json!(null), json!("everyone")),
+            // The same words said again later are shown again.
+            send("env", &["Bob"], json!({ "text": "Night.\nHush." })),
+        ]));
+        let shown = texts(&run);
+        assert_eq!(
+            shown[..shown.len() - 2],
+            [
+                row(ANNOUNCE, "Night.\n\nHush."),
+                row(ANNOUNCE, "*Private: Alice*\n\nYou are a wolf."),
+                row("Alice", "*Private: Carol*\n\nBob?"),
+                row("Alice", "Morning!"),
+                row("Bob", "Votes for **Eve**. *Bob 2, Eve 1.*"),
+                row(
+                    "Alice",
+                    "*Private: Carol*\n\nVotes for **Bob**. *Bob 2, Eve 1.*"
+                ),
+                row("Eve", "*Private*\n\nChooses **Bob**. *Bob 2, Eve 1.*"),
+                row("Bob", "Takes the vote back. *Bob 2, Eve 1.*"),
+                row(ANNOUNCE, "Night.\n\nHush."),
             ]
         );
     }
