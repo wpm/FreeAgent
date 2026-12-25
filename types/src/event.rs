@@ -12,7 +12,7 @@ use crate::{Config, Message};
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum Event {
-    /// The program started the environment.
+    /// The program started the episode.
     Start {
         /// The configuration the run's actors were built from, enough to
         /// run the same setup again. Absent when the program added the
@@ -39,7 +39,7 @@ pub enum Event {
         /// The thought to come.
         payload: Value,
     },
-    /// The environment handed a message to one recipient's handler.
+    /// The episode handed a message to one recipient's handler.
     Deliver {
         /// The recipient.
         actor: String,

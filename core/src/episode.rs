@@ -1,4 +1,4 @@
-//! The [`Environment`]: one run of many actors, from start to stop.
+//! The [`Episode`]: one run of many actors, from start to stop.
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -18,7 +18,7 @@ use crate::log::Logger;
 use crate::{Actor, ActorSettings, Config, Context, Event, Message};
 
 /// What a program's builder is given to make one actor of a
-/// configuration (see [`Environment::from_config`]).
+/// configuration (see [`Episode::from_config`]).
 #[derive(Debug)]
 pub struct ActorSpec<'a> {
     /// The actor's name.
@@ -42,7 +42,7 @@ struct Entry {
 }
 
 /// Holds the actors of one run. Add every actor, then [`start`](Self::start).
-pub struct Environment {
+pub struct Episode {
     run: Uuid,
     /// What the actors were built from, for the log's `start` event.
     config: Option<Config>,
@@ -50,12 +50,12 @@ pub struct Environment {
     logger: Logger,
 }
 
-impl Environment {
-    /// A new environment that writes its JSONL log to `log`.
+impl Episode {
+    /// A new episode that writes its JSONL log to `log`.
     pub fn new(log: impl Write + 'static) -> Self {
         let run = Uuid::new_v4();
         let logger = Logger::new(run, Box::new(log));
-        Environment {
+        Episode {
             run,
             config: None,
             entries: Vec::new(),
@@ -63,7 +63,7 @@ impl Environment {
         }
     }
 
-    /// An environment holding the actors `config` describes, ready to
+    /// An episode holding the actors `config` describes, ready to
     /// start. `build` makes each actor from its [`ActorSpec`]: the kind its
     /// configuration names, and its settings merged with the defaults. The
     /// kinds are the program's own, such as an app's. The log's `start` event
@@ -78,8 +78,8 @@ impl Environment {
         build: impl Fn(&ActorSpec) -> anyhow::Result<Box<dyn Actor>>,
         log: impl Write + 'static,
     ) -> anyhow::Result<Self> {
-        let mut env = Environment::new(log);
-        env.config = Some(config.clone());
+        let mut episode = Episode::new(log);
+        episode.config = Some(config.clone());
         for (name, actor) in &config.actors {
             let spec = ActorSpec {
                 name,
@@ -89,9 +89,9 @@ impl Environment {
                 config,
             };
             let built = build(&spec).with_context(|| format!("building actor {name:?}"))?;
-            env.add(name.clone(), built, actor.thoughts.clone())?;
+            episode.add(name.clone(), built, actor.thoughts.clone())?;
         }
-        Ok(env)
+        Ok(episode)
     }
 
     /// Calls `observer` with every event of the run as it happens, the

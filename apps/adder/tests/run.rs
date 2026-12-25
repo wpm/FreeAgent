@@ -4,7 +4,7 @@ use std::future::pending;
 use std::io::Write;
 use std::sync::{Arc, Mutex};
 
-use free_agent::{Config, Environment};
+use free_agent::{Config, Episode};
 use free_agent_adder::build;
 use serde_json::{Value, json};
 
@@ -36,7 +36,7 @@ impl Buffer {
 async fn asks_answers_and_stops() {
     let config = Config::from_yaml(include_str!("../adder.yaml")).unwrap();
     let log = Buffer::default();
-    Environment::from_config(&config, build, log.clone())
+    Episode::from_config(&config, build, log.clone())
         .unwrap()
         .start(pending())
         .await
@@ -67,5 +67,5 @@ async fn asks_answers_and_stops() {
 #[test]
 fn unknown_kinds_are_refused() {
     let config = Config::from_yaml("actors: { a: { kind: nope } }").unwrap();
-    assert!(Environment::from_config(&config, build, Buffer::default()).is_err());
+    assert!(Episode::from_config(&config, build, Buffer::default()).is_err());
 }

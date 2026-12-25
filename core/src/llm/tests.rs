@@ -5,7 +5,7 @@ use std::future::Future;
 use std::rc::Rc;
 
 use super::*;
-use crate::{Config, Environment};
+use crate::{Config, Episode};
 
 /// One scripted reply: after `delay`, `reply` (or an error).
 struct Step {
@@ -202,7 +202,7 @@ fn run(
     let kind = Kind::new()
         .tool("alarm", |_| Ok(Box::new(Alarm)))
         .tool("fussy", |_| Ok(Box::new(Fussy)));
-    let env = Environment::from_config(
+    let episode = Episode::from_config(
         &config,
         |spec: &ActorSpec| -> anyhow::Result<Box<dyn Actor>> {
             match spec.kind {
@@ -218,7 +218,7 @@ fn run(
         log.clone(),
     )
     .unwrap();
-    let done = env.start(tokio::time::sleep(Duration::from_secs(3600)));
+    let done = episode.start(tokio::time::sleep(Duration::from_secs(3600)));
     (Run { heard, log }, done)
 }
 
