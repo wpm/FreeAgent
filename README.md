@@ -194,6 +194,8 @@ One JSON object per line, each with `time`, `run` (a UUID per run) and `event`:
 | `error` | `actor`, `id`, `error` |
 | `stop` | `by` (absent when stopped from outside) |
 
+Each call of an `llm` actor's model is a `log` event whose data is `{"model_call": …}`: what was added to the actor's transcript since its last call (by message and tool-call id), the system prompt if it changed, the tools on offer, the settings used, the reply, whether it was acted on or thrown away, how long the call took, and the endpoint's answer as it was received. Together with the messages and tool results in the log, that is enough to rebuild every request exactly. The `llm` module's `ModelCall` documents it.
+
 ## License
 
 MIT or Apache-2.0, at your option.

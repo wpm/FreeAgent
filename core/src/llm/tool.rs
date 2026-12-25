@@ -176,8 +176,11 @@ impl ToolContext<'_> {
             temperature: None, // `complete` fills it in
             max_tokens: self.actor.max_tokens,
         };
-        let reply = self.actor.complete(self.ctx, request).await?;
-        let answer = reply
+        let mut call = self.actor.complete(self.ctx, request).await?;
+        call.question = Some(question.to_owned());
+        call.log(self.ctx);
+        let answer = call
+            .reply
             .text
             .ok_or_else(|| anyhow::anyhow!("the model gave no answer to {question:?}"))?;
         self.log(json!({ "asked": question, "answer": answer }));
