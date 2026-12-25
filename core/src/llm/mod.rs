@@ -37,7 +37,7 @@
 //!   alice:
 //!     kind: llm
 //!     prompt: [friendly]       # names from prompts:, joined in order
-//!     tools: [say, wait]       # say and wait, or tools an app registers
+//!     tools: [say, wait]       # say, wait and think, or tools an app registers
 //!     model:                   # usually in defaults:
 //!       endpoint: { base_url: https://api.anthropic.com/v1, key_name: ANTHROPIC_API_KEY }
 //!       model: claude-haiku-5-5
@@ -70,7 +70,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 pub use chat::{Chat, ChatError, Http, Reply, Request, ToolCall, ToolChoice, ToolSpec, Turn};
-pub use tool::{MakeTool, Say, Tool, ToolContext, ToolResult, Wait};
+pub use tool::{MakeTool, Say, Think, Tool, ToolContext, ToolResult, Wait};
 
 use crate::{Actor, ActorSpec, Context, Message};
 
@@ -128,7 +128,7 @@ impl Default for Kind {
 }
 
 impl Kind {
-    /// The kind with the built-in tools, `say` and `wait`.
+    /// The kind with the built-in tools: `say`, `wait` and `think`.
     pub fn new() -> Self {
         Self::default()
     }

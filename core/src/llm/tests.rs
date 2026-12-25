@@ -501,6 +501,92 @@ async fn tools_start_add_instructions_and_get_their_own_thoughts() {
     );
 }
 
+/// The thoughts in the transcript the model was last shown.
+fn thoughts(a: &Scripted) -> Vec<String> {
+    a.asked()
+        .last()
+        .unwrap()
+        .turns
+        .iter()
+        .filter_map(|turn| match turn {
+            Turn::User { content } => content.strip_prefix("[thought, ").map(str::to_owned),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_thought_comes_back_at_once_or_after_its_delay_and_nobody_else_hears_it() {
+    let a = Scripted::default();
+    a.calls(0, "think", json!({ "text": "bob is lying" }))
+        .calls(
+            0,
+            "think",
+            json!({ "text": "time to speak", "after": 90.5 }),
+        );
+    let yaml = format!(
+        "actors:
+  a: {{ kind: llm, tools: [think, alarm, wait], model: {MODEL}, thoughts: [go] }}
+  b: {{ kind: ear }}"
+    );
+    // The alarm stops the run ten seconds in: only the first is back.
+    let (_, done) = run(&yaml, &BTreeMap::from([("a", a.clone())]));
+    done.await.unwrap();
+    assert_eq!(thoughts(&a), ["a/1] go", "a/2] bob is lying"]);
+
+    let a = Scripted::default();
+    a.calls(0, "think", json!({ "text": "later", "after": 90.5 }));
+    let yaml = yaml.replace("alarm, ", "");
+    let (run, done) = run(&yaml, &BTreeMap::from([("a", a.clone())]));
+    done.await.unwrap();
+    assert_eq!(thoughts(&a), ["a/1] go", "a/2] later"]);
+    assert!(run.heard.borrow().is_empty());
+    let log = String::from_utf8(run.log.0.borrow().clone()).unwrap();
+    assert!(log.contains(r#""delay_ms":90500"#), "{log}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_actor_may_think_as_many_times_in_a_row_as_it_likes() {
+    let a = Scripted::default();
+    for n in 0..200 {
+        a.calls(0, "think", json!({ "text": n.to_string() }));
+    }
+    let yaml = format!(
+        "actors:
+  a: {{ kind: llm, tools: [think, wait], model: {MODEL}, thoughts: [go] }}"
+    );
+    let (_, done) = run(&yaml, &BTreeMap::from([("a", a.clone())]));
+    done.await.unwrap();
+    assert_eq!(a.asked().len(), 201);
+    assert_eq!(thoughts(&a).len(), 201);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_thought_that_makes_no_sense_is_the_models_mistake() {
+    for arguments in [
+        json!({ "text": " " }),
+        json!({}),
+        json!({ "text": "x", "after": -1 }),
+        json!({ "text": "x", "after": "soon" }),
+        json!({ "text": "x", "after": 1e300 }),
+    ] {
+        let a = Scripted::default();
+        a.calls(0, "think", arguments.clone());
+        let yaml = format!(
+            "actors:
+  a: {{ kind: llm, tools: [think, wait], model: {MODEL}, thoughts: [go] }}"
+        );
+        let (_, done) = run(&yaml, &BTreeMap::from([("a", a.clone())]));
+        done.await.unwrap();
+        assert_eq!(thoughts(&a), ["a/1] go"], "{arguments}");
+        let asked = a.asked();
+        assert!(
+            matches!(asked[1].turns.last(), Some(Turn::Tool { content, .. }) if content.starts_with("Nothing was noted")),
+            "{arguments}"
+        );
+    }
+}
+
 #[test]
 fn bad_settings_are_errors_that_name_the_actor() {
     let kind = Kind::new();
