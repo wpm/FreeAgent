@@ -10,6 +10,7 @@ mod icons;
 mod layout;
 mod picker;
 mod properties;
+mod target;
 mod tauri;
 mod transcript;
 
@@ -22,7 +23,7 @@ use leptos_rich_chat::{Look, Names, Position, RichChatStyle, Transcript};
 use serde::Deserialize;
 
 use icons::IconButton;
-use layout::{PALETTE, Placement, Side, placements};
+use layout::{PALETTE, Placement, Side, started};
 use picker::{Catalog, ModelSpec};
 use properties::{Properties, Settings};
 use transcript::{ANNOUNCE, Entry, NOTICE, Teller, entries};
@@ -95,12 +96,11 @@ impl Shown {
         }
     }
 
-    /// Shows a new run of `config`, with nothing said yet.
-    fn start(self, config: Option<&Config>) {
+    /// Shows a new run with its actors at `placed`, and nothing said yet.
+    fn start(self, placed: BTreeMap<String, Placement>) {
         self.count.update_value(|n| *n += 1);
         self.teller.set_value(Teller::default());
-        self.placements
-            .set(config.map(placements).unwrap_or_default());
+        self.placements.set(placed);
         self.transcript.set(Vec::new());
     }
 
@@ -116,8 +116,8 @@ impl Shown {
 
     /// Shows the live run's next event.
     fn event(self, event: &Event) {
-        if let Event::Start { config } = event {
-            self.start(config.as_ref());
+        if let Some(placed) = started(event) {
+            self.start(placed);
         }
         let entry = self.teller.try_update_value(|teller| teller.event(event));
         if let Some(Some(entry)) = entry {
@@ -132,10 +132,7 @@ impl Shown {
 
     /// Shows `run`, which is over.
     fn load(self, run: &Run) {
-        self.start(run.events.iter().find_map(|event| match event {
-            Event::Start { config } => config.as_ref(),
-            _ => None,
-        }));
+        self.start(run.events.iter().find_map(started).unwrap_or_default());
         self.push(entries(&run.events, &run.log));
     }
 }

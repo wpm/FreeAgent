@@ -12,7 +12,9 @@
 //! What kinds of actor exist is up to the program running them: an app
 //! hands [`Episode::from_config`] a function that builds an actor from
 //! the kind its configuration names and its settings, merged with the
-//! settings all actors share.
+//! settings all actors share. A game whose actors have roles gives the
+//! number of players in its configuration, and each episode deals the roles
+//! at random (see [`players`]).
 //!
 //! The [`llm`] module provides the `llm` kind: an actor that is a prompt,
 //! acting through tools its model calls. Choosing an LLM for an actor is
@@ -73,8 +75,13 @@ mod episode;
 pub mod llm;
 mod log;
 pub mod models;
+pub mod names;
+pub mod players;
 
 pub use actor::{Actor, Context, to};
 pub use episode::{ActorSpec, Episode};
-pub use free_agent_types::{ActorConfig, ActorSettings, Config, Event, Message};
+pub use free_agent_types::{
+    ActorConfig, ActorSettings, Block, Blocks, Config, Dealt, Event, Message, PlayersConfig,
+};
 pub use log::LoggedRun;
+pub use players::{Deal, NoRoles, Players, Role};

@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{Config, Message};
+use crate::{Config, Dealt, Message};
 
 /// What happens in a run, as its log records it and a front end shows it.
 /// Every log line also carries `time` and `run`.
@@ -19,6 +19,10 @@ pub enum Event {
         /// actors itself.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         config: Option<Config>,
+        /// What each of the configuration's `players:` was dealt for this
+        /// run. Running the configuration again deals afresh.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        deal: Vec<Dealt>,
     },
     /// An actor sent a message: to peers, to everyone, or to itself as a
     /// thought. A [`Deliver`](Self::Deliver) follows for each recipient.

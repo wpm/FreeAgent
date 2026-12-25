@@ -9,7 +9,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use free_agent::{Actor, ActorSpec, Config, Context, Episode, Event, LoggedRun, Message};
+use free_agent::{
+    Actor, ActorSpec, Config, Context, Deal, Episode, Event, LoggedRun, Message, Players,
+};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::{Barrier, oneshot};
 
@@ -459,6 +462,65 @@ async fn a_run_reads_back_from_its_log() {
         serde_json::to_string(&config).unwrap()
     );
     assert!(matches!(run.events.last(), Some(Event::Stop { by: Some(by) }) if by == "b"));
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Role {
+    Talker,
+    Listener,
+}
+
+#[tokio::test]
+async fn a_run_of_dealt_players_reads_back_with_its_deal() {
+    let config = Config::from_yaml(
+        "players:
+  count: 3
+  kind: told
+  roles:
+    talker: { count: 1, kind: impatient, thoughts: [go] }
+    listener:
+actors: { b: { kind: told } }",
+    )
+    .unwrap();
+    let deal = Players::new(&config)
+        .unwrap()
+        .give(&[Role::Listener, Role::Talker, Role::Listener])
+        .unwrap();
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let built = RefCell::new(Vec::new());
+    let make = |spec: &ActorSpec, deal: &Deal<Role>| {
+        built.borrow_mut().push((
+            spec.name.to_owned(),
+            deal.role(spec.name).map(|r| r == Role::Talker),
+            spec.config.actors.len(),
+        ));
+        build(spec)
+    };
+    Episode::from_deal(&config, &deal, make, file.reopen().unwrap())
+        .unwrap()
+        .start(pending())
+        .await
+        .unwrap();
+    assert_eq!(
+        *built.borrow(),
+        [
+            ("b".into(), None, 4),
+            ("Alice".into(), Some(false), 4),
+            ("Bob".into(), Some(true), 4),
+            ("Carol".into(), Some(false), 4),
+        ]
+    );
+    let run = LoggedRun::load(file.path()).unwrap();
+    assert_eq!(
+        serde_json::to_string(&run.config).unwrap(),
+        serde_json::to_string(&config).unwrap()
+    );
+    assert_eq!(run.deal, deal.logged());
+    assert!(matches!(run.events.last(), Some(Event::Stop { by: Some(by) }) if by == "Bob"));
+
+    let other = Config::from_yaml("actors: { b: { kind: told } }").unwrap();
+    assert!(Episode::from_deal(&other, &deal, make, std::io::sink()).is_err());
 }
 
 /// Counts what reached it, up to its last flush.
