@@ -187,8 +187,8 @@ pub struct Ballot {
     /// A short name, such as `banish`. The table adds a number to make the
     /// ballot's id.
     pub name: String,
-    /// What is being decided, in words. Each voter is told it as the ballot
-    /// opens.
+    /// What is being decided, in words, for the `vote` tool to show the
+    /// voter's model.
     pub question: String,
     /// Who votes, and what each may choose.
     pub voters: BTreeMap<String, Options>,

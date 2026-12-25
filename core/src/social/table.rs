@@ -227,8 +227,9 @@ impl Table {
         true
     }
 
-    /// Opens a ballot, and gives its id. Its voters are told, with its
-    /// question, at the next [`send`](Self::send).
+    /// Opens a ballot, and gives its id. Its voters' tools are told at the
+    /// next [`send`](Self::send), with its question; the words are the
+    /// game's.
     ///
     /// # Errors
     ///
@@ -265,15 +266,14 @@ impl Table {
             ctx.think_after(limit, Timer::TableLimit { id: id.clone() })?;
         }
         for (voter, options) in &ballot.voters {
-            let waiting = self.waiting(voter);
-            waiting.private.push(ballot.question.clone());
-            waiting.changes.push(Change::MayVote {
+            let change = Change::MayVote {
                 ballot: id.clone(),
                 question: ballot.question.clone(),
                 options: options.from.clone(),
                 choose: options.choose,
                 changes: ballot.changes,
-            });
+            };
+            self.changed(voter, change);
         }
         self.ballots.insert(
             id.clone(),
@@ -568,7 +568,8 @@ impl Table {
         for (waiting, players) in alike {
             let mut private = waiting.private.join("\n");
             if text.is_empty() && private.is_empty() {
-                // Its tools have something to learn, so its model hears too.
+                // Its tools have something to learn, and the game has no
+                // words for it.
                 private = changes_in_words(&waiting.changes);
             }
             ctx.send(
@@ -654,8 +655,8 @@ fn changes_in_words(changes: &[Change]) -> String {
         .map(|change| match change {
             Change::MaySpeak { discussion } => format!("You may now speak in {discussion}."),
             Change::Closed { id } => format!("{id} has closed."),
-            // These come with words of their own.
             Change::MayVote { question, .. } => question.clone(),
+            // These come with words of their own.
             Change::Voted { .. } | Change::Result { .. } => "The votes have changed.".to_owned(),
         })
         .collect();

@@ -1569,6 +1569,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "free-agent-werewolf"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "clap",
+ "free-agent",
+ "humantime",
+ "humantime-serde",
+ "rand 0.10.5",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "futures"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"

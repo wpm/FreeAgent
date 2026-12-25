@@ -16,6 +16,10 @@ flowchart TB
     TL["lib: the llm kind with the classify tool"]
     TCLI["bin twenty-questions (CLI)"]
   end
+  subgraph werewolf["apps/werewolf: free-agent-werewolf"]
+    WL["lib: the werewolf kind, the game's environment"]
+    WCLI["bin werewolf (CLI)"]
+  end
   GUI["gui: free-agent-gui (Tauri back end)"]
   UI["gui/ui: free-agent-gui-ui (Leptos, wasm32)"]
   CORE["core: free-agent (actors, episode, log)"]
@@ -23,6 +27,7 @@ flowchart TB
   MD["model-discovery (endpoints, model catalog, keys)"]
   CLI --> AL --> CORE --> TYPES
   TCLI --> TL --> CORE
+  WCLI --> WL --> CORE
   CORE --> MD
   GUI --> AL
   GUI --> TL
@@ -64,6 +69,18 @@ Everybody is the same `llm` kind of actor, with different prompts and tools. The
 - A guess put before time runs out still counts if the host is only then judging it. The game waits up to 30 seconds for that.
 
 The host's `secret` setting names the object; without it, the host's model picks one.
+
+### Werewolf
+
+A few werewolves hide among villagers. By night the werewolves choose a player to kill, a doctor protects a player, and a seer learns whether a player is a werewolf. By day everyone alive talks and votes on whom to banish. The villagers win once the last werewolf is dead, and the werewolves once they are as many as everyone else.
+
+```sh
+cargo run -p free-agent-werewolf -- apps/werewolf/random.yaml --log game.jsonl
+```
+
+`random.yaml` is a game whose players have no model and vote at random, so it needs no key.
+
+The game is run by its environment, an actor that is code and has no model. Every word and every vote goes through it, and it passes each on to the players who may know of it. Talk and voting are open together from the start of each day and night. A vote closes once a majority has stood for 20 seconds, and voters may change their minds until then. The environment's `night`, `day` and `settle` settings change how long things take. Who has which role is dealt at random for every episode, and the log records the deal.
 
 ### On the desktop
 
