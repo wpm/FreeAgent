@@ -18,7 +18,7 @@ flowchart TB
   end
   GUI["gui: free-agent-gui (Tauri back end)"]
   UI["gui/ui: free-agent-gui-ui (Leptos, wasm32)"]
-  CORE["core: free-agent (actors, environment, log)"]
+  CORE["core: free-agent (actors, episode, log)"]
   TYPES["types: free-agent-types (Message, Event, Config)"]
   MD["model-discovery (endpoints, model catalog, keys)"]
   CLI --> AL --> CORE --> TYPES
@@ -31,7 +31,7 @@ flowchart TB
   GUI -. hosts .-> UI
 ```
 
-- **`core/`** is the library, `free-agent`: actors, the environment that runs them, and the JSONL log. Its `llm` module is an actor that is a prompt and acts through tools. Its `models` module holds Free Agent's settings for `model-discovery`.
+- **`core/`** is the library, `free-agent`: actors, the episode that runs them, and the JSONL log. Its `llm` module is an actor that is a prompt and acts through tools. Its `models` module holds Free Agent's settings for `model-discovery`.
 - **`model-discovery/`** finds the models OpenAI-compatible endpoints offer and remembers the user's choice. It knows nothing of Free Agent and is meant to be released on its own.
 - **`types/`** is `free-agent-types`, the data the core shares with the front end. It builds for wasm32; the core is native only and re-exports it.
 - **`apps/<app>/`** is one app, its own crate: its kinds of actor (`KINDS` and `build`) and its own CLI. Its configuration files live beside it. Apps share no CLI code yet; that may be factored out once there are more of them.
@@ -91,7 +91,7 @@ flowchart LR
   end
   subgraph native["gui (Tauri, native)"]
     C["commands: open_config, set_config, save_config, run, stop, models"]
-    T["episode thread: Environment"]
+    T["episode thread: Episode"]
   end
   UI -- invoke --> C
   C -- start / stop --> T
@@ -120,12 +120,12 @@ It makes a self-signed "Free Agent Dev" code-signing certificate. From then on `
 
 ## Model
 
-A run has one **environment** and many **actors**. A referee, when a game needs one, is just an actor.
+An **episode** is one run of many **actors**. A referee, when a game needs one, is just an actor.
 
 - **One kind of message**: `{id, from, to, payload}`, where the payload is any JSON value. An actor may deserialize it into its own types. The id is the sender's name and its own count (`asker/2`).
 - **Thoughts are messages to yourself.** Each actor has one queue, holding received messages and thoughts together in the order they were sent; each message still says which it is (`from == to` is a thought). `ctx.think(p)` is `ctx.send(own_name, p)`. Acting on its own initiative is just handling thoughts.
 - **Inception.** The configuration can give an actor initial thoughts. The program adds every actor, then awaits `start`, which puts those thoughts on the actors' queues and runs until the run stops. There is no ready barrier: queues buffer.
-- **One loop, one thread.** The environment takes from every actor's queue, and starts a handler call for each message as it arrives, so many calls are in flight at once, several per actor if need be. They are concurrent, not parallel: all of them run inside one future on one thread, which is the simplest design and needs no `Arc` or locks. Revisit it if actors start blocking each other. The environment does not coordinate an actor's thoughts with its input; if a message can go stale, the actor decides.
+- **One loop, one thread.** The episode takes from every actor's queue, and starts a handler call for each message as it arrives, so many calls are in flight at once, several per actor if need be. They are concurrent, not parallel: all of them run inside one future on one thread, which is the simplest design and needs no `Arc` or locks. Revisit it if actors start blocking each other. The episode does not coordinate an actor's thoughts with its input; if a message can go stale, the actor decides.
 - **Timers are delayed thoughts.** `ctx.think_after(delay, p)` puts `p` on the actor's own queue as a thought once `delay` has passed. The central loop keeps every timer in one `tokio_util` `DelayQueue`; a due timer becomes an ordinary thought, sent and logged like any other. Queues never back up (each message gets a handler call as soon as it arrives), so timers need no priority. A timer cannot be cancelled: an actor ignores one it no longer wants, e.g. by a number in its payload. Stop drops timers not yet due.
 - **Context.** A handler gets `send` (its only act in the world), `think` and `think_after`, `log` (an annotation for the run log, seen by no actor) and `stop`. Actors cannot start a run.
 - **Stop** acts at once: running handlers are cancelled, undelivered messages are dropped, the log is flushed, and the run ends. A run ends only by a stop: from an actor, from outside (Ctrl-C), or because a handler failed.
@@ -133,7 +133,7 @@ A run has one **environment** and many **actors**. A referee, when a game needs 
 
 ```mermaid
 flowchart LR
-  subgraph env["environment"]
+  subgraph episode["episode"]
     L["central loop"]
   end
   AQ[("asker's queue")]

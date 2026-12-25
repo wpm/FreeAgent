@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use free_agent::llm::{Chat, ChatError, Reply, Request, ToolCall, Turn};
-use free_agent::{Actor, ActorSpec, Config, Context, Environment, Message};
+use free_agent::{Actor, ActorSpec, Config, Context, Episode, Message};
 use free_agent_twenty_questions::classify::GRACE;
 use free_agent_twenty_questions::kind;
 use serde_json::{Value, json};
@@ -205,7 +205,7 @@ async fn play_slowly(
     let calls = Rc::new(RefCell::new(Vec::new()));
     let heard = Rc::new(RefCell::new(Vec::new()));
     let judge: Rc<Judge> = Rc::new(judge);
-    let env = Environment::from_config(
+    let episode = Episode::from_config(
         &config,
         |spec: &ActorSpec| -> anyhow::Result<Box<dyn Actor>> {
             match spec.kind {
@@ -228,7 +228,7 @@ async fn play_slowly(
     )
     .unwrap();
     let began = tokio::time::Instant::now();
-    let result = env
+    let result = episode
         .start(tokio::time::sleep(Duration::from_secs(24 * 3600)))
         .await;
     let took = began.elapsed();
@@ -607,7 +607,7 @@ fn the_example_configurations_build() {
     ] {
         let config = Config::from_yaml(yaml).unwrap();
         let calls = Rc::new(RefCell::new(Vec::new()));
-        let built = Environment::from_config(
+        let built = Episode::from_config(
             &config,
             |spec: &ActorSpec| {
                 let host = Host {
