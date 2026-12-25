@@ -5,7 +5,7 @@ use std::future::Future;
 use std::rc::Rc;
 
 use super::*;
-use crate::{Config, Episode};
+use crate::{Config, Episode, Event};
 
 /// One scripted reply: after `delay`, `reply` (or an error).
 struct Step {
@@ -21,6 +21,8 @@ struct Asked {
     tool_choice: ToolChoice,
     temperature: Option<f64>,
     tools: Vec<String>,
+    /// The request as an endpoint would get it.
+    body: Value,
 }
 
 /// A model that replies from a script, and remembers what it was asked.
@@ -57,6 +59,7 @@ fn call(name: &str, arguments: Value) -> Reply {
             name: name.into(),
             arguments,
         }],
+        received: json!({ "usage": { "completion_tokens": 7 } }),
     }
 }
 
@@ -69,6 +72,7 @@ impl Chat for Scripted {
             tool_choice: request.tool_choice,
             temperature: request.temperature,
             tools: request.tools.iter().map(|t| t.name.clone()).collect(),
+            body: chat::body(request),
         });
         let step = self.steps.borrow_mut().pop_front();
         match step {
@@ -155,6 +159,25 @@ impl Tool for Fussy {
     }
 }
 
+/// A tool that asks the model a question on its own, and gives the answer.
+struct Asker;
+
+#[async_trait(?Send)]
+impl Tool for Asker {
+    fn name(&self) -> &str {
+        "asker"
+    }
+    fn description(&self) -> String {
+        "Ask yourself.".into()
+    }
+    fn parameters(&self) -> Value {
+        json!({ "type": "object" })
+    }
+    async fn call(&self, _: Value, tc: &ToolContext<'_>) -> anyhow::Result<ToolResult> {
+        Ok(ToolResult::again(tc.ask("What is it?").await?))
+    }
+}
+
 /// A door that opens and shuts as `open` and `shut` are heard, and which the
 /// model may walk through while it is open. It says how many times the door
 /// had been moved when the model's call began, and how many by now.
@@ -178,6 +201,9 @@ impl Tool for Door {
     }
     fn parameters(&self) -> Value {
         json!({ "type": "object" })
+    }
+    fn instructions(&self) -> Option<String> {
+        self.offered().then(|| "The door is open.".into())
     }
     fn offered(&self) -> bool {
         self.0.borrow().open
@@ -215,6 +241,15 @@ impl std::io::Write for Log {
 }
 
 impl Log {
+    /// Every event.
+    fn events(&self) -> Vec<Event> {
+        std::str::from_utf8(&self.0.borrow())
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect()
+    }
+
     /// The data of every `log` event.
     fn notes(&self) -> Vec<Value> {
         std::str::from_utf8(&self.0.borrow())
@@ -247,6 +282,7 @@ fn run(
     let kind = Kind::new()
         .tool("alarm", |_| Ok(Box::new(Alarm)))
         .tool("fussy", |_| Ok(Box::new(Fussy)))
+        .tool("asker", |_| Ok(Box::new(Asker)))
         .tool("door", |_| Ok(Box::new(Door::default())));
     let episode = Episode::from_config(
         &config,
@@ -307,7 +343,7 @@ actors:
     assert_eq!(asked[0].tool_choice, ToolChoice::Required);
     assert_eq!(asked[0].tools, ["say", "wait"]);
     let notes = run.log.notes();
-    assert_eq!(notes[0]["tool_call"]["name"], "say");
+    assert_eq!(notes[1]["tool_call"]["name"], "say");
 }
 
 #[tokio::test(start_paused = true)]
@@ -546,7 +582,7 @@ async fn a_reply_with_no_tool_call_is_asked_again() {
         1,
         Ok(Reply {
             text: Some("Hmm.".into()),
-            tool_calls: vec![],
+            ..Reply::default()
         }),
     )
     .calls(1, "say", json!({ "text": "ok" }));
@@ -748,6 +784,140 @@ async fn a_thought_that_makes_no_sense_is_the_models_mistake() {
             "{arguments}"
         );
     }
+}
+
+/// The JSON of every request `actor`'s model answered, rebuilt from
+/// nothing but the log's events, as [`record`] says.
+fn rebuild(events: &[Event], actor: &str) -> Vec<Value> {
+    let mut messages = BTreeMap::new();
+    let mut results = BTreeMap::new();
+    let mut system = String::new();
+    let mut turns = Vec::new();
+    let mut requests = Vec::new();
+    for event in events {
+        let data = match event {
+            Event::Send { message, .. } => {
+                messages.insert(message.id.clone(), message.clone());
+                continue;
+            }
+            Event::Log { actor: by, data } if by == actor => data,
+            _ => continue,
+        };
+        if let Some(result) = data.get("tool_result") {
+            let text = |key: &str| result[key].as_str().unwrap().to_owned();
+            results.insert(text("id"), text("content"));
+        }
+        let Some(call) = data.get("model_call") else {
+            continue;
+        };
+        let call: ModelCall = serde_json::from_value(call.clone()).unwrap();
+        let mut request = Request {
+            model: &call.model,
+            system: "",
+            turns: &[],
+            tools: &call.tools,
+            tool_choice: call.tool_choice,
+            temperature: call.temperature,
+            max_tokens: call.max_tokens,
+        };
+        if let Some(content) = call.question {
+            let asked = [Turn::User { content }];
+            request.turns = &asked;
+            requests.push(chat::body(&request));
+            continue;
+        }
+        system = call.system.unwrap_or(system);
+        turns.extend(call.added.into_iter().map(|added| match added {
+            Added::Message(id) => Turn::User {
+                content: label(&messages[&id]),
+            },
+            Added::ToolResult(id) => Turn::Tool {
+                content: results[&id].clone(),
+                tool_call_id: id,
+            },
+            Added::Note(content) => Turn::User { content },
+        }));
+        request.system = &system;
+        request.turns = &turns;
+        requests.push(chat::body(&request));
+        if call.outcome != Outcome::ThrownAway {
+            turns.push(Turn::Assistant {
+                content: call.reply.text,
+                tool_calls: call.reply.tool_calls,
+            });
+        }
+    }
+    requests
+}
+
+#[tokio::test(start_paused = true)]
+async fn every_request_can_be_rebuilt_from_the_log_alone() {
+    let a = Scripted::default();
+    a.then(0, Err(ChatError::TemperatureRefused("no".into())))
+        .calls(10, "say", json!({ "text": "a stale draft" })) // b opens the door
+        .calls(1, "door", json!({}))
+        .then(
+            1,
+            Ok(Reply {
+                text: Some("Hmm.".into()),
+                ..Reply::default()
+            }),
+        ) // asked again
+        .calls(1, "nonsense", json!("not an object"))
+        .calls(1, "think", json!({ "text": "again", "after": 5 }));
+    // The door opening adds to the system prompt, and its shutting takes
+    // that away.
+    let yaml = format!(
+        "prompts: {{ nice: Be nice. }}
+actors:
+  a: {{ kind: llm, prompt: [nice], tools: [say, door, think, wait], model: {MODEL}, temperature: 0.5, max_tokens: 9, thoughts: [{{ do: go }}] }}
+  b: {{ kind: ear, thoughts: [{{ at: 5, say: open }}, {{ at: 30, say: {{ not: text }} }}] }}"
+    );
+    let (run, done) = run(&yaml, &BTreeMap::from([("a", a.clone())]));
+    done.await.unwrap();
+
+    // The refused request got no reply, so the log has only its refusal.
+    let sent: Vec<Value> = a.asked()[1..].iter().map(|a| a.body.clone()).collect();
+    assert_eq!(rebuild(&run.log.events(), "a"), sent);
+
+    let calls: Vec<ModelCall> = run
+        .log
+        .notes()
+        .iter()
+        .filter_map(|n| serde_json::from_value(n.get("model_call")?.clone()).ok())
+        .collect();
+    let outcomes: Vec<Outcome> = calls.iter().map(|c| c.outcome).collect();
+    assert_eq!(outcomes[0], Outcome::ThrownAway);
+    assert_eq!(outcomes[1], Outcome::ActedOn);
+    assert!(outcomes.contains(&Outcome::AskedAgain));
+    assert_eq!(calls[0].latency_ms, 10_000);
+    assert_eq!(calls[0].temperature, None);
+    assert_eq!(calls[0].received["usage"]["completion_tokens"], 7);
+    let systems: Vec<bool> = calls.iter().map(|c| c.system.is_some()).collect();
+    // At first, once the door is open, once it is shut, and not after.
+    assert_eq!(systems[..4], [true, true, true, false]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_question_a_tool_asks_is_logged_whole() {
+    let a = Scripted::default();
+    a.calls(0, "asker", json!({}));
+    a.then(
+        2,
+        Ok(Reply {
+            text: Some("A duck.".into()),
+            ..Reply::default()
+        }),
+    );
+    let yaml = format!(
+        "actors:
+  a: {{ kind: llm, tools: [asker, wait], model: {MODEL}, thoughts: [go] }}"
+    );
+    let (run, done) = run(&yaml, &BTreeMap::from([("a", a.clone())]));
+    done.await.unwrap();
+    let sent: Vec<Value> = a.asked().iter().map(|a| a.body.clone()).collect();
+    assert_eq!(sent.len(), 3);
+    assert_eq!(rebuild(&run.log.events(), "a"), sent);
 }
 
 #[test]

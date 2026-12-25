@@ -60,7 +60,7 @@ impl Chat for Host {
         if request.tools.is_empty() {
             return Ok(Reply {
                 text: Some(self.secret.into()),
-                tool_calls: vec![],
+                ..Reply::default()
             });
         }
         self.calls.borrow_mut().push(request.turns.to_vec());
@@ -77,12 +77,12 @@ impl Chat for Host {
             }
         }
         Ok(Reply {
-            text: None,
             tool_calls: vec![ToolCall {
                 id: format!("c{}", self.calls.borrow().len()),
                 name: "classify".into(),
                 arguments: json!({ "classifications": classifications }),
             }],
+            ..Reply::default()
         })
     }
 }
