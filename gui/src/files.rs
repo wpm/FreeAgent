@@ -160,6 +160,25 @@ mod tests {
     }
 
     #[test]
+    fn a_prompt_of_several_lines_is_saved_as_a_block_and_loads_unchanged() {
+        let text = "You are a wolf. \u{2014} Don't say so.\n\n- Talk: first.\n  Then vote.\n";
+        let folder = tempfile::tempdir().unwrap();
+        for text in [text, text.trim_end()] {
+            let mut config = Config::from_yaml("actors: { a: { kind: asker } }").unwrap();
+            config.prompts.insert("wolf".into(), text.into());
+            let yaml = folder.path().join("game.yaml");
+            save(&yaml, config).unwrap();
+            let written = std::fs::read_to_string(&yaml).unwrap();
+            assert!(
+                written
+                    .contains("    You are a wolf. \u{2014} Don't say so.\n\n    - Talk: first.\n"),
+                "{written}"
+            );
+            assert_eq!(read(&yaml).unwrap().loaded.config.prompts["wolf"], text);
+        }
+    }
+
+    #[test]
     fn other_files_are_refused_by_name() {
         let folder = tempfile::tempdir().unwrap();
         for (name, text) in [

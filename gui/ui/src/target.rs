@@ -68,6 +68,30 @@ pub fn rows(config: &Config) -> Vec<Row> {
     rows
 }
 
+/// The labels of the actors and roles that are built from the prompt called
+/// `name`.
+pub fn users(config: &Config, name: &str) -> Vec<String> {
+    let roles = config.players.as_ref().is_some_and(|p| !p.roles.is_empty());
+    rows(config)
+        .into_iter()
+        .filter(|row| match row.target {
+            Target::Defaults => false,
+            // With roles, no player has only what all players share.
+            Target::Players => !roles,
+            Target::Block(..) | Target::Actor(_) => true,
+        })
+        .filter(|row| row.target.prompts(config).iter().any(|p| p == name))
+        .map(|row| row.label)
+        .collect()
+}
+
+/// `text` as a prompt is kept: without spaces at the ends of its lines,
+/// which nobody can see, and which YAML cannot write as a block of text.
+pub fn tidy(text: &str) -> String {
+    let lines: Vec<&str> = text.split('\n').map(str::trim_end).collect();
+    lines.join("\n")
+}
+
 fn block<'a>(config: &'a Config, role: &str, i: usize) -> Option<&'a Block> {
     config.players.as_ref()?.roles.get(role)?.as_slice().get(i)
 }
@@ -143,6 +167,21 @@ impl Target {
         }
     }
 
+    /// The names of the prompts that actors with these settings are built
+    /// from, in order: their own, or else those of the settings under them.
+    pub fn prompts(&self, config: &Config) -> Vec<String> {
+        let under: &[Target] = match self {
+            Target::Defaults => &[],
+            Target::Players | Target::Actor(_) => &[Target::Defaults],
+            Target::Block(..) => &[Target::Players, Target::Defaults],
+        };
+        std::iter::once(self)
+            .chain(under)
+            .find_map(|target| target.get(config, "prompt"))
+            .and_then(|prompt| serde_json::from_value(prompt.clone()).ok())
+            .unwrap_or_default()
+    }
+
     /// Where a setting comes from when this has none of its own.
     pub fn otherwise(&self) -> &'static str {
         match self {
@@ -191,6 +230,54 @@ actors:
             ("environment", "game"),
         ];
         assert_eq!(rows, expected.map(|(l, k)| (l.to_owned(), k.to_owned())));
+    }
+
+    #[test]
+    fn a_row_names_the_prompts_its_actors_are_built_from_and_a_prompt_its_users() {
+        let config = Config::from_yaml(
+            "
+defaults: { prompt: [basic] }
+prompts: { basic: B, rules: R, wolf: W, loner: L, unused: U }
+players:
+  count: 7
+  kind: llm
+  prompt: [rules]
+  roles:
+    wolf: [{ count: 1, prompt: [rules, wolf] }, { count: 1, prompt: [wolf, loner] }]
+    villager:
+actors:
+  host: { kind: llm, prompt: [rules] }
+  guest: { kind: llm }
+",
+        )
+        .unwrap();
+        let wolf = |i| Target::Block("wolf".into(), i).prompts(&config);
+        assert_eq!(wolf(0), ["rules", "wolf"]);
+        assert_eq!(wolf(1), ["wolf", "loner"]);
+        assert_eq!(
+            Target::Block("villager".into(), 0).prompts(&config),
+            ["rules"]
+        );
+        assert_eq!(Target::Actor("guest".into()).prompts(&config), ["basic"]);
+        assert_eq!(
+            users(&config, "rules"),
+            ["wolf (1 of 2)", "villager", "host"]
+        );
+        assert_eq!(users(&config, "wolf"), ["wolf (1 of 2)", "wolf (2 of 2)"]);
+        assert_eq!(users(&config, "basic"), ["guest"]);
+        assert!(users(&config, "unused").is_empty());
+
+        let plain = "defaults: {}\nplayers: { count: 2, kind: llm, prompt: [rules] }\nactors: {}";
+        let plain = Config::from_yaml(plain).unwrap();
+        assert_eq!(users(&plain, "rules"), ["players:"]);
+    }
+
+    #[test]
+    fn a_tidy_prompt_keeps_its_lines_and_indents() {
+        assert_eq!(
+            tidy("One  \n  - two\t\n\nthree\n"),
+            "One\n  - two\n\nthree\n"
+        );
     }
 
     #[test]

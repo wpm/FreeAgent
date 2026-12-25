@@ -68,6 +68,9 @@ button.icon { border: none; font-size: 1.2rem; padding: 0.2rem 0.4rem; }
 
 .field { display: grid; gap: 0.3rem; }
 .field input { font: inherit; padding: 0.3rem 0.5rem; }
+.prompt { margin: 0.75rem 0; }
+.field textarea { font: inherit; padding: 0.4rem 0.5rem; resize: vertical; }
+td small { display: block; color: var(--rc-muted, GrayText); }
 .field small { color: var(--rc-muted, GrayText); }
 
 table { border-collapse: collapse; width: 100%; }
