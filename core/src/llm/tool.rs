@@ -30,6 +30,19 @@ pub trait Tool {
     /// Its arguments, as a JSON Schema object.
     fn parameters(&self) -> Value;
 
+    /// Whether the model may call it now. Asked as each model call begins:
+    /// a tool that is not on offer is left out of that call, and if the
+    /// model calls it anyway, it is told that it cannot now.
+    fn offered(&self) -> bool {
+        true
+    }
+
+    /// Called as each model call begins. With `reconsider: false`, a reply
+    /// may act on something that has changed since its call began, so a tool
+    /// can keep here what is current now, and act on that in
+    /// [`call`](Self::call).
+    fn asking(&self) {}
+
     /// Text added to the system prompt of every call, such as the state of
     /// a game. Asked again before each call.
     fn instructions(&self) -> Option<String> {
