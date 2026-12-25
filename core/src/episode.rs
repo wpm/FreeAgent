@@ -15,7 +15,9 @@ use uuid::Uuid;
 
 use crate::actor::{Mailbox, RunServices, Timer};
 use crate::log::Logger;
-use crate::{Actor, ActorSettings, Config, Context, Event, Message};
+use crate::{
+    Actor, ActorSettings, Config, Context, Deal, Dealt, Event, Message, NoRoles, Players, Role,
+};
 
 /// What a program's builder is given to make one actor of a
 /// configuration (see [`Episode::from_config`]).
@@ -29,7 +31,9 @@ pub struct ActorSpec<'a> {
     /// [`Config::settings`]), for the kind to deserialize into its own
     /// type.
     pub settings: ActorSettings,
-    /// The whole configuration: its named prompts, and the other actors.
+    /// The whole configuration: its named prompts, and the other actors,
+    /// with any `players:` already made actors of (see
+    /// [`Config::with_deal`]).
     pub config: &'a Config,
 }
 
@@ -46,6 +50,8 @@ pub struct Episode {
     run: Uuid,
     /// What the actors were built from, for the log's `start` event.
     config: Option<Config>,
+    /// What its players were dealt, for the same event.
+    deal: Vec<Dealt>,
     entries: Vec<Entry>,
     logger: Logger,
 }
@@ -58,6 +64,7 @@ impl Episode {
         Episode {
             run,
             config: None,
+            deal: Vec::new(),
             entries: Vec::new(),
             logger,
         }
@@ -69,17 +76,49 @@ impl Episode {
     /// kinds are the program's own, such as an app's. The log's `start` event
     /// carries `config`.
     ///
+    /// Any `players:` are all alike. A game with roles deals them first, and
+    /// uses [`from_deal`](Self::from_deal).
+    ///
     /// # Errors
     ///
-    /// When `build` fails for an actor (the error names it), or two
-    /// actors have one name.
+    /// When `build` fails for an actor (the error names it), or the
+    /// configuration's `players:` have roles or are wrong in some other way
+    /// (see [`Players::new`]).
     pub fn from_config(
         config: &Config,
         build: impl Fn(&ActorSpec) -> anyhow::Result<Box<dyn Actor>>,
         log: impl Write + 'static,
     ) -> anyhow::Result<Self> {
+        let deal = Players::<NoRoles>::new(config)?.deal(&mut rand::rng());
+        Self::from_deal(config, &deal, |spec, _| build(spec), log)
+    }
+
+    /// As [`from_config`](Self::from_config), for a game with roles, which
+    /// `deal` gives to `config`'s players. `build` is handed the deal too,
+    /// for the actor that runs the game. The log's `start` event carries
+    /// `config` as it was written, and the deal.
+    ///
+    /// # Errors
+    ///
+    /// When `build` fails for an actor (the error names it), or `deal` is
+    /// not of `config`'s players.
+    pub fn from_deal<R: Role>(
+        config: &Config,
+        deal: &Deal<R>,
+        build: impl Fn(&ActorSpec, &Deal<R>) -> anyhow::Result<Box<dyn Actor>>,
+        log: impl Write + 'static,
+    ) -> anyhow::Result<Self> {
+        let count = config.players.as_ref().map_or(0, |players| players.count);
+        if deal.players().len() != count {
+            bail!(
+                "{} players were dealt, but the configuration has {count}",
+                deal.players().len()
+            );
+        }
         let mut episode = Episode::new(log);
         episode.config = Some(config.clone());
+        episode.deal = deal.logged();
+        let config = &config.with_deal(&episode.deal)?;
         for (name, actor) in &config.actors {
             let spec = ActorSpec {
                 name,
@@ -88,7 +127,7 @@ impl Episode {
                 settings: config.settings(name).unwrap_or_default(),
                 config,
             };
-            let built = build(&spec).with_context(|| format!("building actor {name:?}"))?;
+            let built = build(&spec, deal).with_context(|| format!("building actor {name:?}"))?;
             episode.add(name.clone(), built, actor.thoughts.clone())?;
         }
         Ok(episode)
@@ -180,6 +219,7 @@ impl Episode {
 
         run.logger.event(Event::Start {
             config: self.config,
+            deal: self.deal,
         });
         for (ctx, inception) in contexts.iter().zip(inceptions) {
             for thought in inception {

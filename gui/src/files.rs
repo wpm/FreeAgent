@@ -89,7 +89,7 @@ pub fn read(path: &Path) -> anyhow::Result<Opened> {
         };
         Ok(Opened { loaded, run: None })
     } else if has_extension(path, &[LOG]) {
-        let LoggedRun { config, events } = LoggedRun::load(path)?;
+        let LoggedRun { config, events, .. } = LoggedRun::load(path)?;
         Ok(Opened {
             loaded: Loaded {
                 file: name(path),

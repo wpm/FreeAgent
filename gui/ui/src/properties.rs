@@ -1,13 +1,14 @@
 //! The Settings window, a modal: general settings, plus a tab for the loaded
 //! configuration when there is one.
 
-use free_agent_types::{ActorSettings, Config};
+use free_agent_types::Config;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::Loaded;
 use crate::picker::{ModelPicker, ModelSpec};
+use crate::target::{Row, Target, rows};
 use crate::tauri;
 
 /// Settings that belong to the app rather than to a configuration.
@@ -113,43 +114,8 @@ fn General(settings: RwSignal<Settings>) -> impl IntoView {
     }
 }
 
-/// Whose settings a row of the configuration tab edits.
-#[derive(Clone, PartialEq)]
-enum Target {
-    /// The configuration's `defaults:`.
-    Defaults,
-    /// The actor of this name.
-    Actor(String),
-}
-
-/// The settings `target` names in `config`, if it has them.
-fn settings<'a>(config: &'a Config, target: &Target) -> Option<&'a ActorSettings> {
-    match target {
-        Target::Defaults => Some(&config.defaults),
-        Target::Actor(name) => config.actors.get(name).map(|actor| &actor.settings),
-    }
-}
-
-/// The settings `target` names in `config`, to change.
-fn settings_mut<'a>(config: &'a mut Config, target: &Target) -> Option<&'a mut ActorSettings> {
-    match target {
-        Target::Defaults => Some(&mut config.defaults),
-        Target::Actor(name) => config.actors.get_mut(name).map(|actor| &mut actor.settings),
-    }
-}
-
-/// Sets `key` in `target`'s settings to `value`, or removes it for `None`.
-fn set(config: &mut Config, target: &Target, key: &str, value: Option<Value>) {
-    if let Some(settings) = settings_mut(config, target) {
-        match value {
-            Some(value) => settings.insert(key.to_string(), value),
-            None => settings.remove(key),
-        };
-    }
-}
-
-/// The model and temperature of the defaults and of each actor, for the
-/// next run, and a button that writes them to the configuration's file.
+/// The model and temperature of the defaults, of the players and their
+/// roles, and of each actor, for the next run, and a button that writes them to the configuration's file.
 #[component]
 fn Configuration(loaded: RwSignal<Option<Loaded>>) -> impl IntoView {
     let message = RwSignal::new(None::<Result<String, String>>);
@@ -157,24 +123,15 @@ fn Configuration(loaded: RwSignal<Option<Loaded>>) -> impl IntoView {
     // an edit does not take the focus from the field being edited.
     let rows = Memo::new(move |_| {
         loaded.with(|loaded| {
-            loaded.as_ref().map(|l| {
-                let actors = l.config.actors.iter().map(|(name, actor)| {
-                    (
-                        Target::Actor(name.clone()),
-                        name.clone(),
-                        actor.kind.clone(),
-                    )
-                });
-                std::iter::once((Target::Defaults, "defaults:".to_string(), String::new()))
-                    .chain(actors)
-                    .collect::<Vec<_>>()
-            })
+            loaded
+                .as_ref()
+                .map(|l| (l.config.players.is_some(), rows(&l.config)))
         })
     });
-    let edit = move |target: Target, key: &'static str, value: Option<Value>| {
+    let edit = move |change: &dyn Fn(&mut Config)| {
         loaded.update(|loaded| {
             if let Some(loaded) = loaded {
-                set(&mut loaded.config, &target, key, value);
+                change(&mut loaded.config);
             }
         });
         message.set(None);
@@ -206,15 +163,15 @@ fn Configuration(loaded: RwSignal<Option<Loaded>>) -> impl IntoView {
             }
         });
     };
-    let row = move |(target, label, kind): (Target, String, String)| {
+    let row = move |Row {
+                        target,
+                        label,
+                        kind,
+                    }: Row,
+                    counted: bool| {
         let get = {
             let target = target.clone();
-            move |key: &str| {
-                loaded.with(|l| {
-                    l.as_ref()
-                        .and_then(|l| settings(&l.config, &target)?.get(key).cloned())
-                })
-            }
+            move |key: &str| loaded.with(|l| target.get(&l.as_ref()?.config, key).cloned())
         };
         let model = {
             let get = get.clone();
@@ -225,34 +182,34 @@ fn Configuration(loaded: RwSignal<Option<Loaded>>) -> impl IntoView {
                 .map(|v| v.to_string())
                 .unwrap_or_default()
         };
-        let unset = if target == Target::Defaults {
-            "Default model"
-        } else {
-            "From defaults"
-        };
+        let unset = target.otherwise();
+        let count = counted.then(|| {
+            let cell = target
+                .counts()
+                .then(|| count_field(target.clone(), loaded, edit));
+            view! { <td>{cell}</td> }
+        });
         let on_model = {
             let target = target.clone();
             move |spec: Option<ModelSpec>| {
-                edit(
-                    target.clone(),
-                    "model",
-                    spec.map(|spec| serde_json::to_value(spec).unwrap_or_default()),
-                );
+                let model = spec.map(|spec| serde_json::to_value(spec).unwrap_or_default());
+                edit(&|config| target.set(config, "model", model.clone()));
             }
         };
         let on_temperature = move |ev| {
             let text = event_target_value(&ev);
             let text = text.trim();
             if text.is_empty() {
-                edit(target.clone(), "temperature", None);
+                edit(&|config| target.set(config, "temperature", None));
             } else if let Ok(t) = text.parse::<f64>() {
-                edit(target.clone(), "temperature", Some(json!(t)));
+                edit(&|config| target.set(config, "temperature", Some(json!(t))));
             }
         };
         view! {
             <tr>
                 <td>{label}</td>
                 <td>{kind}</td>
+                {count}
                 <td><ModelPicker value=model on_change=on_model unset=unset /></td>
                 <td>
                     <input
@@ -272,10 +229,25 @@ fn Configuration(loaded: RwSignal<Option<Loaded>>) -> impl IntoView {
         <p>"From " <code>{move || loaded.with(|l| l.as_ref().map(|l| l.file.clone()))}</code></p>
         <table>
             <thead>
-                <tr><th></th><th>"Kind"</th><th>"Model"</th><th>"Temperature"</th></tr>
+                <tr>
+                    <th></th>
+                    <th>"Kind"</th>
+                    {move || {
+                        rows.get()
+                            .is_some_and(|(counted, _)| counted)
+                            .then(|| view! { <th>"Players"</th> })
+                    }}
+                    <th>"Model"</th>
+                    <th>"Temperature"</th>
+                </tr>
             </thead>
             <tbody>
-                {move || rows.get().map(|rows| rows.into_iter().map(row).collect_view())}
+                {move ||
+                    rows.get()
+                        .map(|(counted, rows)| {
+                            rows.into_iter().map(|r| row(r, counted)).collect_view()
+                        })
+                }
             </tbody>
         </table>
         <p class="actions">
@@ -293,5 +265,43 @@ fn Configuration(loaded: RwSignal<Option<Loaded>>) -> impl IntoView {
                 "Save"
             </button>
         </p>
+    }
+}
+
+/// How many players `target` is for. A block's may be left empty, for the
+/// players the other blocks leave over.
+fn count_field(
+    target: Target,
+    loaded: RwSignal<Option<Loaded>>,
+    edit: impl Fn(&dyn Fn(&mut Config)) + 'static,
+) -> impl IntoView {
+    let count = {
+        let target = target.clone();
+        move || {
+            loaded
+                .with(|l| target.count(&l.as_ref()?.config))
+                .map(|n| n.to_string())
+                .unwrap_or_default()
+        }
+    };
+    let on_count = move |ev| {
+        let text = event_target_value(&ev);
+        let text = text.trim();
+        if text.is_empty() {
+            edit(&|config| target.set_count(config, None));
+        } else if let Ok(n) = text.parse::<usize>() {
+            edit(&|config| target.set_count(config, Some(n)));
+        }
+    };
+    view! {
+        <input
+            type="number"
+            step="1"
+            min="0"
+            class="count"
+            placeholder="the rest"
+            prop:value=count
+            on:change=on_count
+        />
     }
 }
