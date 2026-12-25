@@ -1,5 +1,5 @@
-//! What an LLM actor's model can do: the [`Tool`] trait, and the two tools
-//! every LLM actor may be given, [`Say`] and [`Wait`].
+//! What an LLM actor's model can do: the [`Tool`] trait, and the tools
+//! every LLM actor may be given: [`Say`], [`Wait`] and [`Think`].
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -188,11 +188,12 @@ impl ToolContext<'_> {
 /// Makes a tool for the actor `spec` describes, from its settings.
 pub type MakeTool = fn(&ActorSpec) -> anyhow::Result<Box<dyn Tool>>;
 
-/// The tools every LLM actor may name: `say` and `wait`.
+/// The tools every LLM actor may name: `say`, `wait` and `think`.
 pub(crate) fn builtin() -> BTreeMap<String, MakeTool> {
     let mut tools: BTreeMap<String, MakeTool> = BTreeMap::new();
     tools.insert("say".into(), |_| Ok(Box::new(Say)));
     tools.insert("wait".into(), |_| Ok(Box::new(Wait)));
+    tools.insert("think".into(), |_| Ok(Box::new(Think)));
     tools
 }
 
@@ -249,5 +250,75 @@ impl Tool for Wait {
 
     async fn call(&self, _: Value, _: &ToolContext<'_>) -> anyhow::Result<ToolResult> {
         Ok(ToolResult::done("Waiting."))
+    }
+}
+
+/// `think(text, after?)`: puts `text` on the actor's own queue as a
+/// thought, at once or `after` a number of seconds. It reaches the model
+/// like any other thought, so an actor can come back to something later, or
+/// think again at once. Nothing limits how often: an actor may overthink.
+pub struct Think;
+
+/// The longest a thought may be put off: a year. The runtime's timers hold
+/// little more.
+const LONGEST: Duration = Duration::from_secs(365 * 24 * 60 * 60);
+
+/// The delay `after` asks for, or `None` if it is not one.
+fn delay(after: &Value) -> Option<Duration> {
+    if after.is_null() {
+        return Some(Duration::ZERO);
+    }
+    Duration::try_from_secs_f64(after.as_f64()?)
+        .ok()
+        .filter(|delay| *delay <= LONGEST)
+}
+
+#[async_trait(?Send)]
+impl Tool for Think {
+    fn name(&self) -> &str {
+        "think"
+    }
+
+    fn description(&self) -> String {
+        "Leave a note to yourself. Nobody else sees it. It comes back to you \
+         as a message, at once or after a delay, and you can act on it then."
+            .into()
+    }
+
+    fn parameters(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "text": { "type": "string", "description": "The note." },
+                "after": {
+                    "type": "number",
+                    "minimum": 0,
+                    "description": "How many seconds from now it comes back. At once if left out.",
+                },
+            },
+            "required": ["text"],
+        })
+    }
+
+    async fn call(&self, arguments: Value, tc: &ToolContext<'_>) -> anyhow::Result<ToolResult> {
+        let text = match arguments["text"].as_str().map(str::trim) {
+            Some(text) if !text.is_empty() => text,
+            _ => {
+                return Ok(ToolResult::again(
+                    "Nothing was noted: think needs a non-empty \"text\".",
+                ));
+            }
+        };
+        let Some(delay) = delay(&arguments["after"]) else {
+            return Ok(ToolResult::again(
+                "Nothing was noted: \"after\" is a number of seconds, zero or more and at most a year.",
+            ));
+        };
+        if delay.is_zero() {
+            tc.context().think(text)?;
+        } else {
+            tc.context().think_after(delay, text)?;
+        }
+        Ok(ToolResult::done("Noted."))
     }
 }
