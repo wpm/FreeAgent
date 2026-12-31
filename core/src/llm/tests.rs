@@ -610,6 +610,31 @@ async fn a_reply_with_no_tool_call_is_asked_again() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn an_empty_reply_is_asked_again_and_never_sent_back() {
+    let a = Scripted::default();
+    a.then(1, Ok(Reply::default()))
+        .calls(1, "say", json!({ "text": "ok" }));
+    let yaml = format!(
+        "actors:
+  a: {{ kind: llm, tools: [say], model: {MODEL}, thoughts: [go] }}
+  b: {{ kind: ear }}"
+    );
+    let (run, done) = run(&yaml, &BTreeMap::from([("a", a.clone())]));
+    done.await.unwrap();
+    assert_eq!(said(&run.heard.borrow()), [("a".into(), json!("ok"))]);
+    let sent: Vec<Value> = a.asked().iter().map(|a| a.body.clone()).collect();
+    let roles: Vec<&Value> = sent[1]["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| &m["role"])
+        .collect();
+    // The thought, then the note asking for a tool call.
+    assert_eq!(roles, ["system", "user", "user"]);
+    assert_eq!(rebuild(&run.log.events(), "a"), sent);
+}
+
+#[tokio::test(start_paused = true)]
 async fn an_endpoint_that_refuses_forced_tool_calls_is_asked_without_forcing() {
     let a = Scripted::default();
     a.then(

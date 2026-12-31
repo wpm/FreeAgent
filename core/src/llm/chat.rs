@@ -203,6 +203,12 @@ pub(crate) fn body(request: &Request<'_>) -> Value {
     let mut messages = vec![json!({ "role": "system", "content": request.system })];
     for turn in request.turns {
         messages.push(match turn {
+            // A model may reply with nothing at all, but endpoints refuse an
+            // assistant message that has neither text nor tool calls.
+            Turn::Assistant {
+                content: None,
+                tool_calls,
+            } if tool_calls.is_empty() => continue,
             Turn::User { content } => json!({ "role": "user", "content": content }),
             Turn::Assistant {
                 content,
