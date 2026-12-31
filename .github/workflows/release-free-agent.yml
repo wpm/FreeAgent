@@ -211,6 +211,7 @@ jobs:
           image=$(jq -r '.[] | select(endswith(".AppImage"))' <<< "$ARTIFACTS")
           sudo apt-get install -y "$deb"
           Xvfb :99 -screen 0 1280x800x24 &
+          timeout 30 sh -c 'until [ -S /tmp/.X11-unix/X99 ]; do sleep 0.2; done'
           export DISPLAY=:99
           .github/scripts/starts.sh /usr/bin/free-agent-gui
           chmod +x "$image"
