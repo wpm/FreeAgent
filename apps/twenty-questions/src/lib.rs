@@ -18,10 +18,22 @@ pub mod classify;
 pub mod score;
 pub mod words;
 
-use free_agent::{Actor, ActorSpec, llm};
+use free_agent::{Actor, ActorSpec, BuiltIn, llm};
 
 /// The kinds of actor a Twenty Questions configuration can name.
 pub const KINDS: &[&str] = &[llm::KIND];
+
+/// The configurations that come with the app.
+pub const DEFAULTS: &[BuiltIn] = &[
+    BuiltIn {
+        id: "twenty-questions/one-player",
+        yaml: include_str!("../one-player.yaml"),
+    },
+    BuiltIn {
+        id: "twenty-questions/three-players",
+        yaml: include_str!("../three-players.yaml"),
+    },
+];
 
 /// `kind` with this app's own tool, `classify`, too.
 pub fn add_tools(kind: llm::Kind) -> llm::Kind {

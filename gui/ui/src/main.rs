@@ -34,33 +34,75 @@ fn main() {
     leptos::mount::mount_to_body(App);
 }
 
-/// The configuration the app runs, and the file it came from.
+/// The configuration the app runs, and where it came from.
 #[derive(Clone, Deserialize)]
 pub struct Loaded {
-    /// The configuration file's path, as the desktop app gives it.
-    pub file: String,
-    /// The path of the configuration's own file. A configuration from a
-    /// run's log has none.
-    path: Option<String>,
+    source: Source,
     /// The configuration.
     pub config: Config,
-    /// Whether the configuration has edits its file lacks.
+    /// Whether the configuration has edits its source lacks.
     pub edited: bool,
 }
 
+/// Where a configuration came from, with the path of a file.
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Source {
+    /// It comes with the app.
+    Default,
+    File(String),
+    Log(String),
+}
+
+/// A configuration that comes with the app.
+#[derive(Clone, Deserialize)]
+pub struct Default {
+    /// What a configuration made from it has as its `based_on`.
+    pub id: String,
+    /// The configuration.
+    pub config: Config,
+}
+
 impl Loaded {
+    /// The name of the file it came from, for showing.
+    pub fn file(&self) -> String {
+        match &self.source {
+            Source::Default => "Default configuration".to_owned(),
+            Source::File(path) | Source::Log(path) => {
+                let name = path.rsplit(['/', '\\']).next();
+                name.unwrap_or(path).to_owned()
+            }
+        }
+    }
+
     /// What to call the configuration: its own name, or its file's.
     pub fn title(&self) -> String {
-        self.config
-            .name
-            .clone()
-            .unwrap_or_else(|| self.file.clone())
+        self.config.name.clone().unwrap_or_else(|| self.file())
     }
 
     /// Whether there is anything to save: edits, or a configuration that
-    /// has no file yet.
-    pub fn file_differs(&self) -> bool {
-        self.edited || self.path.is_none()
+    /// only a run's log has.
+    pub fn unsaved(&self) -> bool {
+        self.edited || matches!(self.source, Source::Log(_))
+    }
+}
+
+/// Saves the loaded configuration in its own file, or if it has none or
+/// `elsewhere`, in one the reader chooses. Says where, or why not; `None`
+/// if the reader chose no file.
+pub async fn save(
+    loaded: RwSignal<Option<Loaded>>,
+    elsewhere: bool,
+) -> Option<Result<String, String>> {
+    let args = serde_json::json!({ "elsewhere": elsewhere });
+    match tauri::invoke_with::<Option<Loaded>>("save_config", &args).await {
+        Ok(saved) => {
+            let saved = saved?;
+            let text = format!("Saved to {}.", saved.file());
+            loaded.set(Some(saved));
+            Some(Ok(text))
+        }
+        Err(e) => Some(Err(e)),
     }
 }
 
@@ -206,6 +248,7 @@ fn App() -> impl IntoView {
     let starting = RwSignal::new(false);
     let settings = RwSignal::new(Settings::default());
     let show_properties = RwSignal::new(false);
+    let defaults = RwSignal::new(Vec::<Default>::new());
 
     let names = Signal::derive(move || shown.placements.with(names));
     let catalog = Catalog::new();
@@ -237,6 +280,12 @@ fn App() -> impl IntoView {
 
     if tauri::available() {
         spawn_local(catalog.load());
+        spawn_local(async move {
+            match tauri::invoke("defaults").await {
+                Ok(all) => defaults.set(all),
+                Err(e) => error.set(Some(e)),
+            }
+        });
         spawn_local(async move {
             if let Ok(model) = tauri::invoke::<Option<ModelSpec>>("default_model").await {
                 settings.update(|s| s.default_model = model);
@@ -297,23 +346,40 @@ fn App() -> impl IntoView {
 
     // Loading would swap the configuration under the settings' edits.
     let can_load = move || !running.get() && !show_properties.get();
-    let load = move || {
-        if !can_load() {
-            return;
-        }
-        spawn_local(async move {
-            match tauri::invoke::<Option<Opened>>("open").await {
-                Ok(Some(opened)) => {
-                    error.set(None);
-                    loaded.set(Some(opened.loaded));
-                    if let Some(run) = opened.run {
-                        shown.load(&run);
-                    }
-                }
-                Ok(None) => {}
-                Err(e) => error.set(Some(e)),
+    let show = move |opened: Result<Option<Opened>, String>| match opened {
+        Ok(Some(opened)) => {
+            error.set(None);
+            loaded.set(Some(opened.loaded));
+            if let Some(run) = opened.run {
+                shown.load(&run);
             }
-        });
+        }
+        Ok(None) => {}
+        Err(e) => error.set(Some(e)),
+    };
+    let load = move || {
+        if can_load() {
+            spawn_local(async move { show(tauri::invoke("open").await) });
+        }
+    };
+    let load_default = move |id: String| {
+        if can_load() {
+            let args = serde_json::json!({ "id": id });
+            spawn_local(async move { show(tauri::invoke_with("open_default", &args).await) });
+        }
+    };
+    // With the settings open, their buttons know whether there is anything
+    // to save, and they say how it went.
+    let save_from_menu = move |elsewhere: bool| {
+        if show_properties.get() {
+            keyboard::press(if elsewhere { "#save-as" } else { "#save" });
+        } else if elsewhere || loaded.with(|l| l.as_ref().is_some_and(Loaded::unsaved)) {
+            spawn_local(async move {
+                if let Some(result) = save(loaded, elsewhere).await {
+                    error.set(result.err());
+                }
+            });
+        }
     };
 
     let run = move || {
@@ -349,6 +415,9 @@ fn App() -> impl IntoView {
         spawn_local(async move {
             // Untracked: these run outside any reactive owner.
             tauri::listen("menu-load", move |()| untrack(load)).await;
+            tauri::listen("menu-new", move |id: String| untrack(|| load_default(id))).await;
+            tauri::listen("menu-save", move |()| untrack(|| save_from_menu(false))).await;
+            tauri::listen("menu-save-as", move |()| untrack(|| save_from_menu(true))).await;
             tauri::listen("menu-run", move |()| untrack(run_or_stop)).await;
             tauri::listen("menu-settings", move |()| show_properties.set(true)).await;
         });
@@ -358,11 +427,12 @@ fn App() -> impl IntoView {
         <RichChatStyle names=names />
         <div class="app" inert=move || show_properties.get()>
             <header class="toolbar">
-                <span class="config-name" title=move || loaded.with(|l| l.as_ref().map(|l| l.file.clone()))>
+                <span class="config-name" title=move || loaded.with(|l| l.as_ref().map(Loaded::file))>
                     {move || match loaded.get() {
                         Some(l) => l.title(),
                         None => "No configuration loaded".to_string(),
                     }}
+                    {move || loaded.with(|l| l.as_ref().is_some_and(|l| l.edited)).then_some(" · Edited")}
                     {move || starting.get().then_some(" · Starting…")}
                 </span>
                 <span class="spacer"></span>
@@ -412,7 +482,7 @@ fn App() -> impl IntoView {
             </main>
         </div>
         <Show when=move || show_properties.get()>
-            <Properties settings=settings loaded=loaded open=show_properties />
+            <Properties settings=settings loaded=loaded defaults=defaults open=show_properties />
         </Show>
     }
 }

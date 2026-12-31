@@ -23,6 +23,14 @@ pub fn focus(selector: &str) {
     }
 }
 
+/// Presses the button that `selector` finds, if it can be pressed.
+pub fn press(selector: &str) {
+    let found = document().and_then(|d| d.query_selector(selector).ok()?);
+    if let Some(button) = found.and_then(|e| e.dyn_into::<HtmlElement>().ok()) {
+        button.click();
+    }
+}
+
 /// The element that has the focus.
 pub fn focused() -> Option<HtmlElement> {
     document()?.active_element()?.dyn_into().ok()

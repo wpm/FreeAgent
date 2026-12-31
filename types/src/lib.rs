@@ -11,7 +11,7 @@ mod message;
 mod players;
 pub mod social;
 
-pub use config::{ActorConfig, ActorSettings, Config};
+pub use config::{ActorConfig, ActorSettings, BuiltIn, Config};
 pub use event::Event;
 pub use message::Message;
 pub use players::{Block, Blocks, Dealt, PlayersConfig};

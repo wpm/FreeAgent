@@ -10,11 +10,11 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::{Value, json};
 
-use crate::Loaded;
 use crate::keyboard::{self, OVER};
 use crate::picker::{ModelPicker, ModelSpec};
 use crate::target::{Row, editable, rows, tidy, users};
 use crate::tauri;
+use crate::{Default as BuiltIn, Loaded, save};
 
 /// Settings that belong to the app rather than to a configuration.
 #[derive(Clone, Default)]
@@ -84,6 +84,15 @@ impl Draft {
     }
 }
 
+/// The one of `defaults` that `config` is based on, under the name `config`
+/// has now, unless `config` is no different.
+fn restored(config: &Config, defaults: &[BuiltIn]) -> Option<Config> {
+    let id = config.based_on.as_ref()?;
+    let mut restored = defaults.iter().find(|d| d.id == *id)?.config.clone();
+    restored.name.clone_from(&config.name);
+    (restored != *config).then_some(restored)
+}
+
 /// The number typed in a field, kept whole if it is.
 fn number(text: &str) -> Option<Value> {
     let number = text.parse::<u64>().map(Value::from).ok();
@@ -94,6 +103,8 @@ fn number(text: &str) -> Option<Value> {
 pub fn Properties(
     settings: RwSignal<Settings>,
     loaded: RwSignal<Option<Loaded>>,
+    /// The configurations that come with the app.
+    defaults: RwSignal<Vec<BuiltIn>>,
     /// Cleared to close the modal.
     open: RwSignal<bool>,
 ) -> impl IntoView {
@@ -155,31 +166,44 @@ pub fn Properties(
             }
         });
     };
-    let save = move |_| {
-        let Some(config) = loaded.with_untracked(|l| l.as_ref().map(|l| l.config.clone())) else {
-            return;
-        };
+    let save = move |elsewhere: bool| {
         spawn_local(async move {
-            let args = json!({ "config": config });
-            let result = match tauri::invoke_with::<Option<Loaded>>("save_config", &args).await {
-                Ok(Some(saved)) => {
-                    let text = format!("Saved to {}.", saved.file);
-                    loaded.set(Some(saved));
-                    // The button is gray now.
-                    if keyboard::focused().is_none_or(|e| e.id().is_empty() || e.id() == "save") {
-                        keyboard::focus("#cancel");
-                    }
-                    Ok(text)
-                }
-                // The reader chose no file.
-                Ok(None) => return,
-                Err(e) => Err(e),
+            let Some(result) = save(loaded, elsewhere).await else {
+                return;
             };
+            // Save is gray now, and must not take the focus with it.
+            if result.is_ok()
+                && keyboard::focused().is_none_or(|e| ["", "save"].contains(&&*e.id()))
+            {
+                keyboard::focus("#cancel");
+            }
             message.try_set(Some(result));
         });
     };
-    let can_save =
-        move || !dirty.get() && loaded.with(|l| l.as_ref().is_some_and(|l| l.file_differs()));
+    let can_save = move || !dirty.get() && loaded.with(|l| l.as_ref().is_some_and(Loaded::unsaved));
+
+    // The default the configuration is based on, unless the draft is it.
+    let original = Memo::new(move |_| {
+        draft.with(|d| {
+            let config = d.config.as_ref()?;
+            defaults.with(|defaults| restored(config, defaults))
+        })
+    });
+    // How often the fields were filled in anew. They are drawn only then,
+    // as they already show what is typed in them.
+    let drawn = RwSignal::new(0);
+    let restore = move |_| {
+        let Some(config) = original.get_untracked() else {
+            return;
+        };
+        edit.run(Box::new(move |draft| draft.config = Some(config.clone())));
+        drawn.update(|n| *n += 1);
+        // This button is gray now. Apply is the next step, if there is one.
+        request_animation_frame(|| {
+            keyboard::focus("#cancel");
+            keyboard::focus("#apply:enabled");
+        });
+    };
 
     let keys = window_event_listener(leptos::ev::keydown, move |ev| {
         // Keys that end or drop what an input method is composing are its.
@@ -250,7 +274,7 @@ pub fn Properties(
                     id="settings-panel"
                     aria-labelledby=move || tab.get().id()
                 >
-                    {move || match tab.get() {
+                    {move || match (drawn.track(), tab.get()).1 {
                         Tab::General => view! { <General draft=draft edit=edit /> }.into_any(),
                         Tab::Configuration => {
                             view! { <Configuration draft=draft edit=edit /> }.into_any()
@@ -261,21 +285,32 @@ pub fn Properties(
                     }}
                 </section>
                 <footer>
-                    {move || {
-                        (tab.get() != Tab::General)
-                            .then(|| {
-                                view! {
-                                    <button
-                                        id="save"
-                                        title="Write the applied configuration to its file (its comments are lost)"
-                                        disabled=move || !can_save()
-                                        on:click=save
-                                    >
-                                        "Save to file"
-                                    </button>
-                                }
-                            })
-                    }}
+                    <Show when=move || loaded.with(Option::is_some)>
+                        <button
+                            id="save"
+                            title="Write the applied configuration to its file (its comments are lost)"
+                            disabled=move || !can_save()
+                            on:click=move |_| save(false)
+                        >
+                            "Save"
+                        </button>
+                        <button
+                            id="save-as"
+                            title="Write the applied configuration to a new file"
+                            disabled=move || dirty.get()
+                            on:click=move |_| save(true)
+                        >
+                            "Save As…"
+                        </button>
+                        <button
+                            id="restore"
+                            title="Put back the default configuration this one is based on"
+                            disabled=move || original.with(Option::is_none)
+                            on:click=restore
+                        >
+                            "Restore defaults"
+                        </button>
+                    </Show>
                     <span class="message" role="status">
                         {move || match message.get() {
                             Some(Ok(text)) => view! { <small>{text}</small> }.into_any(),
@@ -328,11 +363,12 @@ async fn send(
     if new.config != old.config
         && let Some(config) = &new.config
     {
-        tauri::invoke_with::<()>("set_config", &json!({ "config": config })).await?;
+        let args = json!({ "config": config });
+        let edited = tauri::invoke_with::<bool>("set_config", &args).await?;
         loaded.update(|loaded| {
             if let Some(loaded) = loaded {
                 loaded.config = config.clone();
-                loaded.edited = true;
+                loaded.edited = edited;
             }
         });
     }
@@ -656,6 +692,23 @@ mod tests {
         })(&mut new);
         assert_eq!(changed(&new), [false; 3]);
         assert!(new == old);
+    }
+
+    #[test]
+    fn restoring_puts_back_everything_but_the_name() {
+        let original = "based_on: game\nname: Game\nprompts: { a: A }\nactors: { x: { kind: k } }";
+        let parse = |yaml: &str| serde_yaml_ng::from_str::<Config>(yaml).unwrap();
+        let defaults = [BuiltIn {
+            id: "game".into(),
+            config: parse(original),
+        }];
+        assert_eq!(restored(&parse(original), &defaults), None);
+        let mine = parse("based_on: game\nname: Mine\nactors: { x: { kind: k } }");
+        let back = restored(&mine, &defaults).unwrap();
+        assert_eq!(back.name.as_deref(), Some("Mine"));
+        assert_eq!(back.prompts["a"], "A");
+        assert_eq!(restored(&back, &defaults), None);
+        assert_eq!(restored(&parse("actors: {}"), &defaults), None);
     }
 
     #[test]

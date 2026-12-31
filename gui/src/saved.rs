@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use anyhow::Context as _;
 use serde::{Deserialize, Serialize};
 
-use crate::files::{self, Loaded};
+use crate::defaults;
+use crate::files::{self, Loaded, Source};
 
 /// The app's state between runs of the app.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -37,19 +38,29 @@ impl Saved {
     /// not be restored, for telling the reader. No file is an empty state.
     ///
     /// A configuration without unsaved edits is read again from its own
-    /// file, which may have been changed since; if that fails, the saved
-    /// copy stands. A run whose log cannot be read is dropped.
+    /// file, or the app, either of which may have been changed since; if
+    /// that fails, the saved copy stands. One with edits gets the game's
+    /// rules anew, unless it is a log's, which has those of its run. A run whose log cannot be read is dropped.
     pub fn restore(path: &Path) -> (Self, Option<String>) {
         let mut saved = match Self::read(path) {
             Ok(saved) => saved,
             Err(e) => return (Self::default(), Some(format!("{e:#}"))),
         };
-        if let Some(loaded) = &mut saved.configuration
-            && !loaded.edited
-            && let Some(file) = &loaded.path
-            && let Ok(opened) = files::read(file)
-        {
-            *loaded = opened.loaded;
+        if let Some(loaded) = &mut saved.configuration {
+            let based_on = loaded.config.based_on.as_deref();
+            let default = based_on.and_then(|id| defaults::get(id).ok());
+            match (&loaded.source, default) {
+                (Source::File(file), _) if !loaded.edited => {
+                    if let Ok(opened) = files::read(file) {
+                        *loaded = opened.loaded;
+                    }
+                }
+                (Source::Default, Some(default)) if !loaded.edited => loaded.config = default,
+                (Source::Default | Source::File(_), Some(default)) => {
+                    loaded.config.game_rules = default.game_rules;
+                }
+                _ => {}
+            }
         }
         let mut lost = None;
         if let Some(log) = &saved.log
@@ -121,7 +132,7 @@ mod tests {
             saved.configuration.unwrap(),
             restored.configuration.unwrap(),
         );
-        assert_eq!((is.file, is.path), (was.file, was.path));
+        assert_eq!(is.source, was.source);
     }
 
     #[test]
@@ -144,6 +155,29 @@ mod tests {
         let loaded = restored.configuration.unwrap();
         assert!(loaded.edited);
         assert_eq!(loaded.config.defaults["temperature"], json!(0.3));
+    }
+
+    #[test]
+    fn an_edited_default_keeps_its_edits_and_gets_todays_rules() {
+        let (_folder, mut saved, state) = setup();
+        let today = defaults::first().unwrap();
+        let mut loaded = Loaded::default(today.clone());
+        loaded.config.game_rules["rules"] = "Yesterday's.".into();
+        loaded.config.prompts["seer"] = "See.".into();
+        for edited in [true, false] {
+            loaded.edited = edited;
+            saved.configuration = Some(loaded.clone());
+            saved.write(&state).unwrap();
+            let config = Saved::restore(&state).0.configuration.unwrap().config;
+            assert_eq!(config.game_rules, today.game_rules);
+            assert_eq!(config.prompts["seer"] == "See.", edited);
+        }
+        loaded.edited = true;
+        loaded.source = Source::Log("run.jsonl".into());
+        saved.configuration = Some(loaded);
+        saved.write(&state).unwrap();
+        let config = Saved::restore(&state).0.configuration.unwrap().config;
+        assert_eq!(config.game_rules["rules"], "Yesterday's.");
     }
 
     #[test]

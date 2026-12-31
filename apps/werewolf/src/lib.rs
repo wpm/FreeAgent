@@ -26,7 +26,7 @@ mod words;
 use std::io::Write;
 
 use free_agent::social::{RANDOM, Random};
-use free_agent::{Actor, ActorSpec, Config, Deal, Episode, llm};
+use free_agent::{Actor, ActorSpec, BuiltIn, Config, Deal, Episode, llm};
 
 pub use role::{Role, Side};
 
@@ -35,6 +35,22 @@ pub const WEREWOLF: &str = "werewolf";
 
 /// The kinds of actor a Werewolf configuration can name.
 pub const KINDS: &[&str] = &[WEREWOLF, RANDOM, llm::KIND];
+
+/// The configurations that come with the app.
+pub const DEFAULTS: &[BuiltIn] = &[
+    BuiltIn {
+        id: "werewolf/seven-players",
+        yaml: include_str!("../seven-players.yaml"),
+    },
+    BuiltIn {
+        id: "werewolf/two-models",
+        yaml: include_str!("../two-models.yaml"),
+    },
+    BuiltIn {
+        id: "werewolf/random",
+        yaml: include_str!("../random.yaml"),
+    },
+];
 
 /// Builds an actor of one of [`KINDS`], in a game whose players were dealt
 /// `deal`.

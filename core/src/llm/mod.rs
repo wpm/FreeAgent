@@ -208,7 +208,7 @@ impl Kind {
         let model = self.model(spec, &settings)?.model;
         let mut parts = Vec::new();
         for name in &settings.prompt {
-            let Some(part) = spec.config.prompts.get(name) else {
+            let Some(part) = spec.config.prompt(name) else {
                 bail!(
                     "{:?} names a prompt part, {name:?}, that prompts: lacks",
                     spec.name

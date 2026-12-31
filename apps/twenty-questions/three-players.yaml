@@ -14,7 +14,9 @@ defaults:
     endpoint: { base_url: https://api.anthropic.com/v1, key_name: ANTHROPIC_API_KEY }
     model: claude-haiku-5-5
 
-prompts:
+# The game's, not a player's. The desktop app does not show them, and a
+# configuration made from this one gets them from here.
+game_rules:
   host: |
     You are the host of a game of Twenty Questions. You have a secret
     object in mind, and the players work together to find it by putting
@@ -46,6 +48,7 @@ prompts:
     them. Only the host answers questions. Everyone hears everything that
     is said.
 
+prompts:
   team: |
     Talk a question over with the others before anyone puts it to the
     host. To propose one, say it to the team; it is not asked yet. Once
@@ -67,10 +70,6 @@ prompts:
 
   closer: |
     Your part: once few candidates remain, propose a guess by name.
-
-# What the host does and the rules are the game's, not a player's to
-# change: the desktop app does not show them.
-fixed_prompts: [host, rules]
 
 actors:
   host:

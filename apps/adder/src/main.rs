@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
 use free_agent::{Config, Episode};
-use free_agent_adder::build;
+use free_agent_adder::{DEFAULTS, build};
 
 #[derive(Parser)]
 #[command(
@@ -35,7 +35,7 @@ enum Command {
 async fn main() -> anyhow::Result<()> {
     match Cli::parse().command {
         Command::Run { config, log } => {
-            let config = Config::load(&config)?;
+            let config = Config::load(&config, DEFAULTS)?;
             let out: Box<dyn Write> = match log {
                 Some(path) => Box::new(File::create(path)?),
                 None => Box::new(std::io::stdout()),

@@ -90,7 +90,7 @@ pub fn users(config: &Config, name: &str) -> Vec<String> {
 pub fn editable(config: &Config, names: impl IntoIterator<Item = String>) -> Vec<String> {
     let names = names.into_iter();
     names
-        .filter(|name| !config.fixed_prompts.contains(name))
+        .filter(|name| !config.game_rules.contains_key(name))
         .collect()
 }
 
@@ -284,7 +284,7 @@ actors:
     #[test]
     fn the_games_own_prompts_are_not_for_the_reader() {
         let config = Config::from_yaml(
-            "prompts: { rules: R, wolf: W }\nfixed_prompts: [rules]\nactors: { a: { kind: llm, prompt: [rules, wolf] } }",
+            "game_rules: { rules: R }\nprompts: { wolf: W }\nactors: { a: { kind: llm, prompt: [rules, wolf] } }",
         )
         .unwrap();
         let all = Target::Actor("a".into()).prompts(&config);
