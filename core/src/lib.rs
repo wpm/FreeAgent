@@ -90,3 +90,8 @@ pub use free_agent_types::{
 };
 pub use log::LoggedRun;
 pub use players::{Deal, NoRoles, Players, Role};
+
+/// The README's example compiles and runs, as a doctest.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct Readme;
