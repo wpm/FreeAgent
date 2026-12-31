@@ -139,7 +139,7 @@ impl LoggedRun {
                 config: Some(config),
                 deal,
             }) => Ok(LoggedRun {
-                config: config.clone(),
+                config: Config::clone(config),
                 deal: deal.clone(),
                 events,
             }),

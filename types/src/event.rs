@@ -18,7 +18,7 @@ pub enum Event {
         /// run the same setup again. Absent when the program added the
         /// actors itself.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        config: Option<Config>,
+        config: Option<Box<Config>>,
         /// What each of the configuration's `players:` was dealt for this
         /// run. Running the configuration again deals afresh.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]

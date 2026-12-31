@@ -233,7 +233,7 @@ impl Episode {
             .collect();
 
         run.logger.event(Event::Start {
-            config: self.config,
+            config: self.config.map(Box::new),
             deal: self.deal,
         });
         for (ctx, inception) in contexts.iter().zip(inceptions) {

@@ -54,21 +54,38 @@ button.icon { border: none; font-size: 1.2rem; padding: 0.2rem 0.4rem; }
   background: var(--rc-bg, Canvas);
   border-radius: 10px;
   padding: 1rem 1.25rem;
-  width: min(36rem, 90vw);
-  max-height: 90vh;
-  overflow-y: auto;
+  width: min(28rem, 90vw);
+  max-height: 92vh;
+  box-sizing: border-box;
   box-shadow: 0 10px 40px rgb(0 0 0 / 0.3);
 }
-.modal > header { display: flex; justify-content: space-between; align-items: center; }
+/* As high as it can be on every tab, so its buttons stay where they are;
+   only the tab's own part scrolls. */
+.modal.settings { width: min(56rem, 95vw); height: 92vh; display: flex; flex-direction: column; }
+.modal.settings > section { flex: 1; min-height: 0; overflow: auto; margin: 0 -1.25rem; padding: 0.25rem 1.25rem 1rem; }
+.modal > footer { display: flex; align-items: center; gap: 0.5rem; padding-top: 0.75rem; }
+.modal.settings > footer { border-top: 1px solid color-mix(in srgb, currentColor 15%, transparent); }
+.modal .message { flex: 1; text-align: right; }
+.modal .message small:not(.error) { color: var(--rc-muted, GrayText); }
+.modal .message .error { margin: 0; }
+button.primary:enabled { background: var(--rc-accent, #0969da); border-color: var(--rc-accent, #0969da); color: var(--rc-bg, Canvas); font-weight: 600; }
 .modal h2 { margin: 0; font-size: 1.2rem; }
 .modal nav { display: flex; gap: 0.25rem; margin: 0.75rem 0; border-bottom: 1px solid color-mix(in srgb, currentColor 15%, transparent); }
 .modal nav button { border: none; border-bottom: 2px solid transparent; border-radius: 0; }
 .modal nav button.selected { border-bottom-color: var(--rc-accent, #0969da); }
-.modal section { min-height: 8rem; }
+.modal nav button .label { display: inline-block; max-width: 24rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.dot { display: inline-block; width: 0.5rem; height: 0.5rem; margin-left: 0.4rem; border-radius: 50%; background: var(--rc-accent, #0969da); }
+
+:focus-visible { outline: 3px solid var(--rc-accent, #0969da); outline-offset: 1px; }
+.rc-messages:focus-visible { outline-offset: -3px; }
+/* Tab brings a field into view with its row's or prompt's name. */
+.modal :is(input, select, textarea) { scroll-margin: 3rem 0 0.75rem; }
 
 .field { display: grid; gap: 0.3rem; }
 .field input { font: inherit; padding: 0.3rem 0.5rem; }
 .prompt { margin: 0.75rem 0; }
+.prompt > span { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.2rem 0.6rem; }
+.field small.edited { color: var(--rc-accent, #0969da); font-weight: 600; }
 .field textarea { font: inherit; padding: 0.4rem 0.5rem; resize: vertical; }
 td small { display: block; color: var(--rc-muted, GrayText); }
 .field small { color: var(--rc-muted, GrayText); }
@@ -76,15 +93,7 @@ td small { display: block; color: var(--rc-muted, GrayText); }
 table { border-collapse: collapse; width: 100%; }
 th, td { text-align: left; padding: 0.3rem 0.5rem; border-bottom: 1px solid color-mix(in srgb, currentColor 10%, transparent); }
 
-/* A notice is the app's, and an announcement the game's, not an actor's:
-   no name over either. */
-.rc-message:is([data-name="notice"], [data-name="announce"]) > .rc-sender { display: none; }
-
-.modal:has(table) { width: min(56rem, 95vw); }
 .picker { display: inline-flex; flex-wrap: wrap; gap: 0.3rem; align-items: center; }
 .picker select { font: inherit; max-width: 16rem; }
 .picker small { color: var(--rc-muted, GrayText); }
 input:is(.temperature, .count) { font: inherit; width: 5rem; }
-.actions { display: flex; align-items: center; gap: 0.5rem; }
-.actions .spacer { flex: 1; }
-.actions .error { margin: 0; }

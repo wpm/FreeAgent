@@ -146,24 +146,16 @@ pub fn started(event: &Event) -> Option<BTreeMap<String, Placement>> {
 }
 
 /// What a message's balloon says, or `None` for a thought, which is not
-/// an act in the world and is not shown. The balloon already names the
-/// speaker, so a broadcast shows its text alone; a message to particular
-/// actors starts with whom it is to: `→ adder: [2,3]`. A string payload
-/// is its text; any other payload is compact JSON.
+/// an act in the world and is not shown. The label over the balloon says
+/// who speaks and to whom. A string payload is its text; any other
+/// payload is compact JSON.
 pub fn balloon_text(message: &Message) -> Option<String> {
     if message.is_thought() {
         return None;
     }
-    let text = match &message.payload {
+    Some(match &message.payload {
         Value::String(text) => text.clone(),
         other => other.to_string(),
-    };
-    Some(match &message.to {
-        None => text,
-        Some(names) => {
-            let names: Vec<&str> = names.iter().map(String::as_str).collect();
-            format!("→ {}: {text}", names.join(", "))
-        }
     })
 }
 
@@ -324,7 +316,7 @@ actors:
     }
 
     #[test]
-    fn a_balloon_shows_the_text_without_the_sender_and_no_thoughts() {
+    fn a_balloon_shows_the_text_alone_and_no_thoughts() {
         let message = |from: &str, to: Option<&[&str]>, payload| Message {
             id: format!("{from}/1"),
             from: from.into(),
@@ -337,7 +329,7 @@ actors:
         );
         assert_eq!(
             balloon_text(&message("asker", Some(&["adder"]), json!([2, 3]))).as_deref(),
-            Some("→ adder: [2,3]")
+            Some("[2,3]")
         );
         assert_eq!(
             balloon_text(&message("host", Some(&["host"]), json!("start"))),

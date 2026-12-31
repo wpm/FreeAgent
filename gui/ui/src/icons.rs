@@ -34,6 +34,8 @@ pub const SETTINGS: Icon = Icon(
 /// technology, and its tooltip can say more, such as why it is disabled.
 #[component]
 pub fn IconButton(
+    /// The button's id in the page.
+    id: &'static str,
     #[prop(into)] icon: Signal<Icon>,
     #[prop(into)] label: Signal<&'static str>,
     #[prop(into)] tooltip: Signal<&'static str>,
@@ -42,6 +44,7 @@ pub fn IconButton(
 ) -> impl IntoView {
     view! {
         <button
+            id=id
             class="icon"
             title=tooltip
             aria-label=label

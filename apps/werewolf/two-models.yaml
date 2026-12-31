@@ -8,6 +8,8 @@
 # key ANTHROPIC_API_KEY from the keychain or the environment. No
 # temperature is set: Claude models from 4.7 on refuse one below 1.
 
+name: Werewolf (two models)
+
 defaults:
   model:
     endpoint: { base_url: https://api.anthropic.com/v1, key_name: ANTHROPIC_API_KEY }
@@ -31,6 +33,10 @@ prompts:
     may switch your vote or take it back. By day, everyone sees who votes
     for whom.
 
+    Nobody can choose themselves, so the doctor cannot protect themself.
+    Only what a player says with speak is heard, and only what they do
+    with vote counts.
+
   table-manners: |
     Talk before you vote. Hear what the others have to say, and vote once
     you have a reason to. When you vote, tell the others why. When somebody
@@ -43,9 +49,8 @@ prompts:
     wait. If you want to come back to something later, leave yourself a
     note with think.
 
-    Only what you say with speak is heard, and only what you do with vote
-    counts. Never speak for another player, and never make up something
-    that has not happened.
+    Never speak for another player, and never make up something that has
+    not happened.
 
   villager: |
     You are a villager. You have no gift but your wits. Find the
@@ -55,13 +60,12 @@ prompts:
 
   doctor: |
     You are the doctor. Each night, protect the player you think the
-    werewolves want dead. You cannot protect yourself. By day, find the
-    werewolves with everyone else. The werewolves would like to know who
-    you are, so think before you tell anyone.
+    werewolves want dead. By day, find the werewolves with everyone else.
+    The werewolves would like to know who you are, so think before you
+    tell anyone.
 
   seer: |
-    You are the seer. Each night, choose a player, and you learn whether
-    they are a werewolf. By day, use what you know to get the werewolves
+    You are the seer. By day, use what you know to get the werewolves
     banished. The werewolves will want you dead once they know who you
     are, so choose well when to say it, and be ready to be doubted.
 
@@ -80,6 +84,10 @@ prompts:
     You are quiet. Let others lead, agree with what is reasonable, and
     bring doubt on somebody only when others already have. Nobody looks at
     whoever says little.
+
+# The rules are the game's, not a player's to change: the desktop app does
+# not show them.
+fixed_prompts: [rules]
 
 players:
   count: 7

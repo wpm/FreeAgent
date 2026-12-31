@@ -1,10 +1,12 @@
 //! A run's configuration, in YAML.
 //!
 //! ```yaml
+//! name: Adding up       # what a front end calls it
 //! defaults:             # merged under every actor's own settings
 //!   temperature: 0.8
 //! prompts:              # named text, for kinds that build prompts from parts
 //!   rules: You are playing a game.
+//! fixed_prompts: [rules]  # the game's own, which a front end does not show
 //! actors:
 //!   asker:
 //!     kind: asker
@@ -18,10 +20,10 @@
 //! Players can be given by number instead of by name, with a set-up for
 //! each role: see [`PlayersConfig`].
 
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::path::Path;
 
-use anyhow::Context as _;
+use anyhow::{Context as _, bail};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -37,17 +39,27 @@ pub type ActorSettings = Map<String, Value>;
 /// share and the named prompts their kinds may use. Unknown top-level
 /// fields are an error, so a misspelled one is caught rather than
 /// ignored; an actor's unknown settings are its kind's to refuse.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
+    /// What to call the configuration, for people to read, such as
+    /// `Werewolf (two models)`. A front end without one shows its file's
+    /// name instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     /// Settings every actor shares, merged key by key under its own:
     /// where an actor gives a key itself, its own value wins.
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     pub defaults: ActorSettings,
     /// Named pieces of text, such as the parts of a prompt, for kinds that
-    /// refer to them by name.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub prompts: BTreeMap<String, String>,
+    /// refer to them by name, in the file's order.
+    #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
+    pub prompts: IndexMap<String, String>,
+    /// The names of the [`prompts`](Self::prompts) that are part of the
+    /// game, such as its rules, rather than of how an actor plays it. A
+    /// front end neither shows them nor lets the reader change them.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub fixed_prompts: BTreeSet<String>,
     /// Actors given by number, who are named, and dealt any roles, when an
     /// episode is built. See [`with_deal`](Self::with_deal).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -60,7 +72,7 @@ pub struct Config {
 
 /// One actor's configuration: what kind it is, what it starts with, and
 /// its settings.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ActorConfig {
     /// Which kind of actor: a name the program running the actors knows,
     /// such as the Adder app's `asker` and `adder`.
@@ -90,9 +102,17 @@ impl Config {
     /// # Errors
     ///
     /// When `text` is not YAML or not a configuration, such as one with
-    /// an unknown field.
+    /// an unknown field, or when `fixed_prompts:` names a prompt that
+    /// `prompts:` lacks.
     pub fn from_yaml(text: &str) -> anyhow::Result<Self> {
-        Ok(serde_yaml_ng::from_str(text)?)
+        let config: Self = serde_yaml_ng::from_str(text)?;
+        // Unnoticed, a misspelled name would leave the prompt open to edits.
+        for name in &config.fixed_prompts {
+            if !config.prompts.contains_key(name) {
+                bail!("fixed_prompts: names {name:?}, which prompts: lacks");
+            }
+        }
+        Ok(config)
     }
 
     /// The configuration in the YAML file at `path`.
@@ -116,11 +136,13 @@ mod tests {
     use super::Config;
 
     const YAML: &str = "
+name: A game
 defaults:
   temperature: 0.8
   model: { model: small }
 prompts:
   rules: Play fair.
+fixed_prompts: [rules]
 actors:
   a: { kind: k, temperature: 0.2, colour: red }
   b: { kind: k, thoughts: [go] }
@@ -176,10 +198,20 @@ actors:
     }
 
     #[test]
+    fn a_fixed_prompt_must_be_one_of_the_prompts() {
+        let yaml =
+            |fixed| format!("prompts: {{ rules: R }}\nfixed_prompts: [{fixed}]\nactors: {{}}");
+        let config = Config::from_yaml(&yaml("rules")).unwrap();
+        assert!(config.fixed_prompts.contains("rules"));
+        let error = Config::from_yaml(&yaml("rulse")).unwrap_err().to_string();
+        assert!(error.contains("rulse"), "{error}");
+    }
+
+    #[test]
     fn writes_back_what_it_read() {
         let config = Config::from_yaml(YAML).unwrap();
         let again = Config::from_yaml(&serde_yaml_ng::to_string(&config).unwrap()).unwrap();
-        assert_eq!(again.settings("a"), config.settings("a"));
-        assert_eq!(again.actors["b"].thoughts, config.actors["b"].thoughts);
+        assert_eq!(again, config);
+        assert_eq!(again.name.as_deref(), Some("A game"));
     }
 }

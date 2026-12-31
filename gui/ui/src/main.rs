@@ -7,6 +7,7 @@
 //! [`tauri`]).
 
 mod icons;
+mod keyboard;
 mod layout;
 mod picker;
 mod properties;
@@ -19,7 +20,7 @@ use std::collections::BTreeMap;
 use free_agent_types::{Config, Event};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use leptos_rich_chat::{Look, Names, Position, RichChatStyle, Transcript};
+use leptos_rich_chat::{Look, Names, Position, RichChatStyle, RichText, Transcript};
 use serde::Deserialize;
 
 use icons::IconButton;
@@ -38,8 +39,29 @@ fn main() {
 pub struct Loaded {
     /// The configuration file's path, as the desktop app gives it.
     pub file: String,
+    /// The path of the configuration's own file. A configuration from a
+    /// run's log has none.
+    path: Option<String>,
     /// The configuration.
     pub config: Config,
+    /// Whether the configuration has edits its file lacks.
+    pub edited: bool,
+}
+
+impl Loaded {
+    /// What to call the configuration: its own name, or its file's.
+    pub fn title(&self) -> String {
+        self.config
+            .name
+            .clone()
+            .unwrap_or_else(|| self.file.clone())
+    }
+
+    /// Whether there is anything to save: edits, or a configuration that
+    /// has no file yet.
+    pub fn file_differs(&self) -> bool {
+        self.edited || self.path.is_none()
+    }
 }
 
 /// The desktop app's word that an episode has stopped.
@@ -107,9 +129,20 @@ impl Shown {
     fn push(self, entries: impl IntoIterator<Item = Entry>) {
         let run = self.count.get_value();
         self.transcript.update(|all| {
-            for Entry { name, text } in entries {
+            for Entry { name, label, text } in entries {
                 let id = format!("{run}/{}", all.len());
-                all.push(leptos_rich_chat::Message::new(id, name, text));
+                // The name decides the look; the label is ours to write, as
+                // the chat would write the name alone.
+                let body = move || {
+                    let (label, text) = (label.clone(), text.clone());
+                    view! {
+                        {label.map(|label| view! { <div class="rc-sender">{label}</div> })}
+                        <div class="rc-bubble">
+                            <RichText content=text />
+                        </div>
+                    }
+                };
+                all.push(leptos_rich_chat::Message::view(id, name, body));
             }
         });
     }
@@ -178,13 +211,29 @@ fn App() -> impl IntoView {
     let catalog = Catalog::new();
     provide_context(catalog);
 
-    // Escape closes the settings, wherever the focus is.
-    let escape = window_event_listener(leptos::ev::keydown, move |ev| {
-        if ev.key() == "Escape" {
-            show_properties.set(false);
+    let tab = window_event_listener(leptos::ev::keydown, |ev| keyboard::on_tab(&ev));
+    on_cleanup(move || tab.remove());
+    // The settings give the focus back to the button that opens them, once
+    // the page under them can have it again.
+    Effect::new(move |was_open: Option<bool>| {
+        let open = show_properties.get();
+        if was_open == Some(true) && !open {
+            request_animation_frame(|| keyboard::focus("#settings"));
+        }
+        open
+    });
+    // The part of the transcript that scrolls, so the arrow keys can.
+    let chat = NodeRef::<leptos::html::Main>::new();
+    Effect::new(move || {
+        let pane = chat
+            .get()
+            .and_then(|chat| chat.query_selector(".rc-messages").ok()?);
+        if let Some(pane) = pane {
+            let _ = pane.set_attribute("tabindex", "0");
+            let _ = pane.set_attribute("role", "region");
+            let _ = pane.set_attribute("aria-label", "Transcript");
         }
     });
-    on_cleanup(move || escape.remove());
 
     if tauri::available() {
         spawn_local(catalog.load());
@@ -246,7 +295,8 @@ fn App() -> impl IntoView {
         ));
     }
 
-    let can_load = move || !running.get();
+    // Loading would swap the configuration under the settings' edits.
+    let can_load = move || !running.get() && !show_properties.get();
     let load = move || {
         if !can_load() {
             return;
@@ -306,17 +356,18 @@ fn App() -> impl IntoView {
 
     view! {
         <RichChatStyle names=names />
-        <div class="app">
+        <div class="app" inert=move || show_properties.get()>
             <header class="toolbar">
-                <span class="config-name">
+                <span class="config-name" title=move || loaded.with(|l| l.as_ref().map(|l| l.file.clone()))>
                     {move || match loaded.get() {
-                        Some(l) => l.file,
+                        Some(l) => l.title(),
                         None => "No configuration loaded".to_string(),
                     }}
                     {move || starting.get().then_some(" · Starting…")}
                 </span>
                 <span class="spacer"></span>
                 <IconButton
+                    id="load"
                     icon=icons::LOAD
                     label="Load"
                     tooltip=Signal::derive(move || {
@@ -326,6 +377,7 @@ fn App() -> impl IntoView {
                     on_click=load
                 />
                 <IconButton
+                    id="run"
                     icon=Signal::derive(move || if running.get() { icons::STOP } else { icons::RUN })
                     label=Signal::derive(move || if running.get() { "Stop" } else { "Run" })
                     tooltip=Signal::derive(move || {
@@ -341,6 +393,7 @@ fn App() -> impl IntoView {
                     on_click=run_or_stop
                 />
                 <IconButton
+                    id="settings"
                     icon=icons::SETTINGS
                     label="Settings"
                     tooltip="Settings"
@@ -348,12 +401,11 @@ fn App() -> impl IntoView {
                 />
             </header>
             {move || error.get().map(|e| view! { <p class="error">{e}</p> })}
-            <main class="chat">
+            <main class="chat" node_ref=chat>
                 // No warm-up: it compiles 16 languages' highlighting on the
                 // page's one thread, which freezes the window after launch.
                 <Transcript
                     messages=shown.transcript
-                    show_names=true
                     warm_up=false
                     empty="Load a configuration and run it to see the actors talk, or load the log of a past run."
                 />
