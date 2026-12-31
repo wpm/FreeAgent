@@ -5,6 +5,10 @@ edition = "2024"
 description = "Self-directed actors that talk by sending asynchronous messages"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/wpm/FreeAgent"
+homepage = "https://wpm.github.io/FreeAgent/"
+readme = "README.md"
+keywords = ["actor", "agent", "llm", "multi-agent", "tokio"]
+categories = ["asynchronous", "simulation"]
 
 [features]
 default = ["os-keychain"]
@@ -16,10 +20,12 @@ os-keychain = ["model-discovery/os-keychain"]
 [dependencies]
 anyhow = "1"
 async-trait = "0.1"
-free-agent-types = { path = "../types" }
+# The two are released together, so the version is exact. A release stamps
+# both (.github/scripts/stamp-version.sh).
+free-agent-types = { path = "../types", version = "=0.0.0" }
 futures = "0.3"
 humantime = "2"
-model-discovery = { path = "../model-discovery", default-features = false }
+model-discovery = { path = "../model-discovery", version = "0.1.0", default-features = false }
 rand = "0.10"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 secrecy = "0.10"

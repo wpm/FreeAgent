@@ -5,6 +5,10 @@ edition = "2024"
 description = "The data Free Agent's parts share: messages, run events and run configuration"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/wpm/FreeAgent"
+homepage = "https://wpm.github.io/FreeAgent/"
+readme = "README.md"
+keywords = ["actor", "agent", "llm", "multi-agent"]
+categories = ["data-structures"]
 
 # Plain data with serde, and nothing native, so the Leptos front end
 # (wasm32, in the desktop app's webview) can use it as well as the
