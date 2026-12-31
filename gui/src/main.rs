@@ -552,7 +552,8 @@ fn main() {
             models::endpoints,
             models::models,
             models::default_model,
-            models::set_default_model
+            models::set_default_model,
+            models::save_key
         ])
         .build(tauri::generate_context!())
         .expect("error while starting Free Agent")

@@ -15,7 +15,9 @@ use std::sync::Mutex;
 use std::time::SystemTime;
 
 use anyhow::Context as _;
+use model_discovery::secret::{Keychain, Store};
 use model_discovery::{Catalog, Endpoint, Files, Http, ModelDiscovery, ModelSpec};
+use secrecy::{ExposeSecret, SecretString};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -111,17 +113,7 @@ pub fn models(
         && !listing.refreshing
         && listing.is_stale(catalog.ttl(), SystemTime::now());
     if fetch {
-        let refresh = catalog.refresh(&endpoint);
-        tauri::async_runtime::spawn(async move {
-            refresh.await;
-            let models = app.state::<Models>();
-            if let Ok(discovery) = models.discovery()
-                && let Err(e) = discovery.lock().unwrap().save_catalog()
-            {
-                eprintln!("Could not save the model catalog: {e:#}");
-            }
-            let _ = app.emit(REFRESHED, &endpoint);
-        });
+        refresh(app, &catalog, endpoint);
     }
     Ok(Offer {
         models: listing
@@ -135,6 +127,56 @@ pub fn models(
         refreshing: fetch || listing.refreshing,
         error: listing.error().map(ToString::to_string),
     })
+}
+
+/// Fetches the models `endpoint` offers in the background, saves the
+/// catalog, and tells the window.
+fn refresh(app: AppHandle, catalog: &Catalog, endpoint: Endpoint) {
+    let refresh = catalog.refresh(&endpoint);
+    tauri::async_runtime::spawn(async move {
+        refresh.await;
+        let models = app.state::<Models>();
+        if let Ok(discovery) = models.discovery()
+            && let Err(e) = discovery.lock().unwrap().save_catalog()
+        {
+            eprintln!("Could not save the model catalog: {e:#}");
+        }
+        let _ = app.emit(REFRESHED, &endpoint);
+    });
+}
+
+/// Puts `key` in the OS keychain as `endpoint`'s API key, replacing any
+/// there, and fetches the endpoint's models with it. A key that the
+/// endpoint refuses is saved all the same, and the model list says so.
+#[tauri::command]
+pub async fn save_key(
+    app: AppHandle,
+    models: State<'_, Models>,
+    endpoint: Endpoint,
+    key: SecretString,
+) -> Result<(), String> {
+    let catalog = models.discovery()?.lock().unwrap().catalog().clone();
+    store(&free_agent::models::keychain(), &endpoint, &key)?;
+    refresh(app, &catalog, endpoint);
+    Ok(())
+}
+
+fn store<S: Store>(
+    keychain: &Keychain<S>,
+    endpoint: &Endpoint,
+    key: &SecretString,
+) -> Result<(), String> {
+    let Some(name) = &endpoint.key_name else {
+        return Err("This endpoint needs no API key.".into());
+    };
+    // A pasted key often brings a line break or a space along.
+    let key = key.expose_secret().trim();
+    if key.is_empty() {
+        return Err("Paste an API key first.".into());
+    }
+    keychain
+        .store(name, &key.into())
+        .map_err(|e| format!("Could not save the key: {e:#}"))
 }
 
 /// The model actors use when neither their settings nor the
@@ -152,4 +194,57 @@ pub fn set_default_model(models: State<'_, Models>, model: ModelSpec) -> Result<
     discovery
         .save_settings()
         .map_err(|e| format!("Could not save the default model: {e:#}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use model_discovery::secret::{KeyName, Keys};
+
+    use super::*;
+
+    /// A keychain with room for one key.
+    #[derive(Default)]
+    struct One(Mutex<Option<(KeyName, SecretString)>>);
+
+    impl Store for One {
+        fn read(&self, name: &KeyName) -> anyhow::Result<Option<SecretString>> {
+            let held = self.0.lock().unwrap().clone();
+            Ok(held.filter(|(held, _)| held == name).map(|(_, key)| key))
+        }
+
+        fn write(&self, name: &KeyName, key: &SecretString) -> anyhow::Result<()> {
+            *self.0.lock().unwrap() = Some((name.clone(), key.clone()));
+            Ok(())
+        }
+
+        fn delete(&self, _: &KeyName) -> anyhow::Result<()> {
+            unimplemented!()
+        }
+    }
+
+    fn endpoint(yaml: &str) -> Endpoint {
+        serde_yaml_ng::from_str(yaml).unwrap()
+    }
+
+    #[test]
+    fn a_pasted_key_is_stored_trimmed_under_the_endpoints_name() {
+        let keychain = Keychain(One::default());
+        let endpoint = endpoint("{ base_url: https://example.com/v1, key_name: AN_API_KEY }");
+        store(&keychain, &endpoint, &" sk-1\n".into()).unwrap();
+        let name = "AN_API_KEY".parse().unwrap();
+        let key = keychain.key(&name).unwrap().unwrap();
+        assert_eq!(key.expose_secret(), "sk-1");
+
+        assert!(store(&keychain, &endpoint, &" ".into()).is_err());
+        let key = keychain.key(&name).unwrap().unwrap();
+        assert_eq!(key.expose_secret(), "sk-1", "an empty key replaces none");
+    }
+
+    #[test]
+    fn an_endpoint_without_a_key_takes_none() {
+        let endpoint = endpoint("base_url: http://localhost:11434/v1");
+        assert!(store(&Keychain(One::default()), &endpoint, &"sk-1".into()).is_err());
+    }
 }
