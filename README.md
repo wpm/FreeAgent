@@ -2,7 +2,7 @@
 
 Self-directed actors that talk by sending asynchronous messages.
 
-This is a ground-up rewrite. The previous code (the actor library and the Social Deduction app) is in the git history before this commit.
+This is a ground-up rewrite. The previous code (the actor library and the Social Deduction app) is at the tag [`social-deduction-v0.2.1`](https://github.com/wpm/FreeAgent/tree/social-deduction-v0.2.1).
 
 ## Layout
 
@@ -89,7 +89,7 @@ The desktop app is a [Tauri](https://tauri.app) window holding a [Leptos](https:
 
 ```sh
 rustup target add wasm32-unknown-unknown
-cargo install --locked trunk
+cargo install --locked trunk --version 0.22.3   # the version CI builds with
 cargo install --locked tauri-cli --version "^2"   # --locked: unpinned deps break the build
 cd gui
 cargo tauri dev
