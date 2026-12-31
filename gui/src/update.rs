@@ -29,7 +29,9 @@ fn updates_itself(version: &str, app_image: bool) -> bool {
 /// Checks for an update in the background, and offers to install one.
 pub fn check(app: &AppHandle) {
     let version = app.package_info().version.to_string();
-    if cfg!(debug_assertions) || !updates_itself(&version, app.env().appimage.is_some()) {
+    // Set for whatever an AppImage runs.
+    let app_image = std::env::var_os("APPIMAGE").is_some();
+    if cfg!(debug_assertions) || !updates_itself(&version, app_image) {
         return;
     }
     let app = app.clone();
