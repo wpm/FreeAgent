@@ -5,7 +5,7 @@
 # Each app under `apps/` is a crate holding its kinds of actor and its own
 # CLI. `gui` is the one desktop app (Tauri), which runs any app's
 # configuration; `gui/ui` is its Leptos front end (wasm32).
-members = ["core", "types", "model-discovery", "apps/adder", "apps/twenty-questions", "gui", "gui/ui"]
+members = ["core", "types", "model-discovery", "apps/adder", "apps/twenty-questions", "apps/werewolf", "gui", "gui/ui"]
 resolver = "3"
 
 # Documentation standards for every crate: each public item is documented,

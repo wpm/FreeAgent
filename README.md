@@ -16,26 +16,32 @@ flowchart TB
     TL["lib: the llm kind with the classify tool"]
     TCLI["bin twenty-questions (CLI)"]
   end
+  subgraph werewolf["apps/werewolf: free-agent-werewolf"]
+    WL["lib: the werewolf kind, the game's environment"]
+    WCLI["bin werewolf (CLI)"]
+  end
   GUI["gui: free-agent-gui (Tauri back end)"]
   UI["gui/ui: free-agent-gui-ui (Leptos, wasm32)"]
-  CORE["core: free-agent (actors, environment, log)"]
+  CORE["core: free-agent (actors, episode, log)"]
   TYPES["types: free-agent-types (Message, Event, Config)"]
   MD["model-discovery (endpoints, model catalog, keys)"]
   CLI --> AL --> CORE --> TYPES
   TCLI --> TL --> CORE
+  WCLI --> WL --> CORE
   CORE --> MD
   GUI --> AL
   GUI --> TL
+  GUI --> WL
   GUI --> CORE
   UI --> TYPES
   GUI -. hosts .-> UI
 ```
 
-- **`core/`** is the library, `free-agent`: actors, the environment that runs them, and the JSONL log. Its `llm` module is an actor that is a prompt and acts through tools. Its `models` module holds Free Agent's settings for `model-discovery`.
+- **`core/`** is the library, `free-agent`: actors, the episode that runs them, and the JSONL log. Its `llm` module is an actor that is a prompt and acts through tools. Its `social` module has the discussions and votes that social games are made of. Its `models` module holds Free Agent's settings for `model-discovery`.
 - **`model-discovery/`** finds the models OpenAI-compatible endpoints offer and remembers the user's choice. It knows nothing of Free Agent and is meant to be released on its own.
 - **`types/`** is `free-agent-types`, the data the core shares with the front end. It builds for wasm32; the core is native only and re-exports it.
 - **`apps/<app>/`** is one app, its own crate: its kinds of actor (`KINDS` and `build`) and its own CLI. Its configuration files live beside it. Apps share no CLI code yet; that may be factored out once there are more of them.
-- **`gui/`** is `free-agent-gui`, the one desktop app (Tauri), which loads and runs any app's configuration. It depends on every app crate and builds a configuration's actors from whichever app has the kind. **`gui/ui/`** is its Leptos front end, depending only on `types` and [leptos-rich-chat](https://crates.io/crates/leptos-rich-chat).
+- **`gui/`** is `free-agent-gui`, the one desktop app (Tauri), which loads and runs any app's configuration. It depends on every app crate and builds a configuration's actors from whichever app has the kind. The `llm` kind is every app's, and has all their tools. A game with roles checks them when its configuration is loaded, and deals them when it is run. **`gui/ui/`** is its Leptos front end, depending only on `types` and [leptos-rich-chat](https://crates.io/crates/leptos-rich-chat).
 
 ## Try it
 
@@ -65,9 +71,21 @@ Everybody is the same `llm` kind of actor, with different prompts and tools. The
 
 The host's `secret` setting names the object; without it, the host's model picks one.
 
+### Werewolf
+
+A few werewolves hide among villagers. By night the werewolves choose a player to kill, a doctor protects a player, and a seer learns whether a player is a werewolf. By day everyone alive talks and votes on whom to banish. The villagers win once the last werewolf is dead, and the werewolves once they are as many as everyone else.
+
+```sh
+cargo run -p free-agent-werewolf -- apps/werewolf/seven-players.yaml --log game.jsonl
+```
+
+`seven-players.yaml` has seven players on one model and needs an Anthropic API key, as Twenty Questions does. In `two-models.yaml` the werewolves have another model than the villagers, and each a prompt of its own. `random.yaml` is a game whose players have no model and vote at random, so it needs no key.
+
+The game is run by its environment, an actor that is code and has no model. Every word and every vote goes through it, and it passes each on to the players who may know of it. Talk and voting are open together from the start of each day and night. A vote closes once a majority has stood for 20 seconds, and voters may change their minds until then. The environment's `night`, `day` and `settle` settings change how long things take. Who has which role is dealt at random for every episode, and the log records the deal. A role's `display` gives its players' color on the desktop; no player is told of it.
+
 ### On the desktop
 
-The desktop app is a [Tauri](https://tauri.app) window holding a [Leptos](https://leptos.dev) chatroom, drawn with [leptos-rich-chat](https://crates.io/crates/leptos-rich-chat), that shows every message the actors send, as `Message`'s `Display` writes it.
+The desktop app is a [Tauri](https://tauri.app) window holding a [Leptos](https://leptos.dev) chatroom, drawn with [leptos-rich-chat](https://crates.io/crates/leptos-rich-chat), that shows what the actors say to each other. In a game such as Werewolf, whose players talk and vote through its environment, each line and vote is shown once, in the player's own name. The environment's own words are in the middle, and what only some players can see is marked with who they are.
 
 ```sh
 rustup target add wasm32-unknown-unknown
@@ -80,9 +98,9 @@ cargo tauri build   # a packaged app, in target/release/bundle
 
 On Linux, Tauri needs WebKitGTK and friends first: see [Tauri's prerequisites](https://tauri.app/start/prerequisites/).
 
-**Load** opens a configuration (any app's, such as the YAML file above) or the log of a past run. A log shows its whole transcript at once, and its configuration becomes the loaded one, so **Run** plays the same setup again. A path given to the app as its one argument is loaded at once. A run on screen keeps the colors and sides of its own configuration, whatever is loaded since. The configuration, with any unsaved edits, and the run on screen come back when the app is opened again. Quitting during a run stops it first. The toolbar's buttons are Load (a folder), Run (a triangle, or a square to stop a run) and Settings (a gear). Load and Run are in the File menu too, as Cmd+O and Cmd+R (Ctrl elsewhere than macOS). Run stays disabled until a configuration is loaded, and Load is disabled during a run. The actors run natively, on a thread of their own, exactly as in the CLI, and each episode writes its JSONL log to `Documents/Free Agent/Runs` (the transcript ends with its path). Colors come from a fixed palette (primary colors first), so a configuration looks the same every run. An actor's optional `display: { color, side }` setting decides its look: a `color` that names a palette color (`red`, `blue`, `yellow`, `green`, `orange`, `purple`, `teal`, `pink`, `brown`, `slate`) is that actor's, any other `color` key is shared by the actors that give it, an actor with none has its own, and `side` (`left` or `right`) puts its balloons there. Actors without a `side` alternate left and right in name order. Every balloon shows the speaker's name. A `log` event whose data has an `announce` string, a change in a game or a setting that a model refused, is a centered balloon in a neutral color; only these and the app's own notices are centered.
+**Load** opens a configuration (any app's, such as the YAML file above) or the log of a past run. A log shows its whole transcript at once, and its configuration becomes the loaded one, so **Run** plays the same setup again. A path given to the app as its one argument is loaded at once. A run on screen keeps the colors and sides of its own configuration, whatever is loaded since. The configuration, with any unsaved edits, and the run on screen come back when the app is opened again. Quitting during a run stops it first. The toolbar's buttons are Load (a folder), Run (a triangle, or a square to stop a run) and Settings (a gear). Load and Run are in the File menu too, as Cmd+O and Cmd+R (Ctrl elsewhere than macOS). Run stays disabled until a configuration is loaded, and Load is disabled during a run. The actors run natively, on a thread of their own, exactly as in the CLI, and each episode writes its JSONL log to `Documents/Free Agent/Runs` (the transcript ends with its path). Colors come from a fixed palette (primary colors first), so a configuration looks the same every run. An actor's optional `display: { color, side }` setting decides its look: a `color` that names a palette color (`red`, `blue`, `yellow`, `green`, `orange`, `purple`, `teal`, `pink`, `brown`, `slate`) is that actor's, any other `color` key is shared by the actors that give it, an actor with none has its own, and `side` (`left` or `right`) puts its balloons there. Actors without a `side` alternate left and right in name order. Every balloon shows the speaker's name. A `log` event whose data has an `announce` string, a change in a game or a setting that a model refused, is a centered balloon in a neutral color; only these, what a game's environment says and the app's own notices are centered.
 
-The Settings button, or **Settings…** in the menu (Cmd+, on macOS, Ctrl+, elsewhere), opens the settings. **General** holds the **Default model**, chosen from model discovery's endpoints and their models and kept as its most recent choice in Free Agent's `models.yaml`. An actor uses the model in its settings, then the one in `defaults:`, then the default model, which the run's log records in its configuration's `defaults:`. Once a configuration is loaded, **Configuration** has a model picker and a temperature field for `defaults:` and for each actor, in the file's order. Some models refuse a temperature; the actor then runs without one, and the transcript and the log say so. Edits apply to the next run, and **Save** writes the configuration back to its file (its comments are lost); one that came from a log has no file, so **Save** asks for a new one. Model lists come from the cached catalog at once, and stale ones are fetched in the background.
+The Settings button, or **Settings…** in the menu (Cmd+, on macOS, Ctrl+, elsewhere), opens the settings. **General** holds the **Default model**, chosen from model discovery's endpoints and their models and kept as its most recent choice in Free Agent's `models.yaml`. An actor uses the model in its settings, then the one in `defaults:`, then the default model, which the run's log records in its configuration's `defaults:`. Once a configuration is loaded, **Configuration** has a model picker and a temperature field for `defaults:`, for the players and each of their roles, with how many there are, and for each actor, in the file's order. Under them is every prompt in `prompts:`, in full, with who uses it, to read and edit. Some models refuse a temperature; the actor then runs without one, and the transcript and the log say so. Edits apply to the next run, and **Save** writes the configuration back to its file (its comments are lost); one that came from a log has no file, so **Save** asks for a new one. Model lists come from the cached catalog at once, and stale ones are fetched in the background.
 
 ```mermaid
 flowchart LR
@@ -91,7 +109,7 @@ flowchart LR
   end
   subgraph native["gui (Tauri, native)"]
     C["commands: open_config, set_config, save_config, run, stop, models"]
-    T["episode thread: Environment"]
+    T["episode thread: Episode"]
   end
   UI -- invoke --> C
   C -- start / stop --> T
@@ -120,12 +138,12 @@ It makes a self-signed "Free Agent Dev" code-signing certificate. From then on `
 
 ## Model
 
-A run has one **environment** and many **actors**. A referee, when a game needs one, is just an actor.
+An **episode** is one run of many **actors**. A referee, when a game needs one, is just an actor.
 
 - **One kind of message**: `{id, from, to, payload}`, where the payload is any JSON value. An actor may deserialize it into its own types. The id is the sender's name and its own count (`asker/2`).
 - **Thoughts are messages to yourself.** Each actor has one queue, holding received messages and thoughts together in the order they were sent; each message still says which it is (`from == to` is a thought). `ctx.think(p)` is `ctx.send(own_name, p)`. Acting on its own initiative is just handling thoughts.
 - **Inception.** The configuration can give an actor initial thoughts. The program adds every actor, then awaits `start`, which puts those thoughts on the actors' queues and runs until the run stops. There is no ready barrier: queues buffer.
-- **One loop, one thread.** The environment takes from every actor's queue, and starts a handler call for each message as it arrives, so many calls are in flight at once, several per actor if need be. They are concurrent, not parallel: all of them run inside one future on one thread, which is the simplest design and needs no `Arc` or locks. Revisit it if actors start blocking each other. The environment does not coordinate an actor's thoughts with its input; if a message can go stale, the actor decides.
+- **One loop, one thread.** The episode takes from every actor's queue, and starts a handler call for each message as it arrives, so many calls are in flight at once, several per actor if need be. They are concurrent, not parallel: all of them run inside one future on one thread, which is the simplest design and needs no `Arc` or locks. Revisit it if actors start blocking each other. The episode does not coordinate an actor's thoughts with its input; if a message can go stale, the actor decides.
 - **Timers are delayed thoughts.** `ctx.think_after(delay, p)` puts `p` on the actor's own queue as a thought once `delay` has passed. The central loop keeps every timer in one `tokio_util` `DelayQueue`; a due timer becomes an ordinary thought, sent and logged like any other. Queues never back up (each message gets a handler call as soon as it arrives), so timers need no priority. A timer cannot be cancelled: an actor ignores one it no longer wants, e.g. by a number in its payload. Stop drops timers not yet due.
 - **Context.** A handler gets `send` (its only act in the world), `think` and `think_after`, `log` (an annotation for the run log, seen by no actor) and `stop`. Actors cannot start a run.
 - **Stop** acts at once: running handlers are cancelled, undelivered messages are dropped, the log is flushed, and the run ends. A run ends only by a stop: from an actor, from outside (Ctrl-C), or because a handler failed.
@@ -133,7 +151,7 @@ A run has one **environment** and many **actors**. A referee, when a game needs 
 
 ```mermaid
 flowchart LR
-  subgraph env["environment"]
+  subgraph episode["episode"]
     L["central loop"]
   end
   AQ[("asker's queue")]
@@ -161,19 +179,40 @@ actors:
 
 `defaults:` holds settings every actor shares, and `prompts:` holds named text that `llm` actors build their prompts from. [three-players.yaml](apps/twenty-questions/three-players.yaml) uses both.
 
+A game can give its number of players instead of naming each one, and say how each role is set up. Who has which role is dealt at random for every episode, and the configuration has no way to say it:
+
+```yaml
+players:
+  count: 7
+  kind: llm                  # settings every player shares, over defaults:
+  tools: [speak, vote]
+  roles:                     # settings each role adds, over those
+    werewolf:                # a list, so that its players differ
+      - { count: 1, prompt: [rules, werewolf, bold] }
+      - { count: 1, prompt: [rules, werewolf, quiet] }
+    seer: { count: 1, prompt: [rules, seer] }
+    villager: { prompt: [rules, villager] }   # no count: the rest
+actors:
+  environment: { kind: werewolf }
+```
+
+The players are named Alice, Bob, Carol and so on. Which roles there are is the game's to say, as a Rust enum (see the `players` module), so a file that names another is an error.
+
 ## Log
 
 One JSON object per line, each with `time`, `run` (a UUID per run) and `event`:
 
 | event | fields |
 |---|---|
-| `start` | `config`: the configuration, complete enough to run the same setup again |
+| `start` | `config`: the configuration, complete enough to run the same setup again; `deal`: each player's `name`, `role` and which `block` of the role's settings it has, if there are `players:` |
 | `send` | `message`, `recipients` |
 | `timer` | `actor`, `delay_ms`, `payload` |
 | `deliver` | `actor`, `id` |
 | `log` | `actor`, `data` |
 | `error` | `actor`, `id`, `error` |
 | `stop` | `by` (absent when stopped from outside) |
+
+Each call of an `llm` actor's model is a `log` event whose data is `{"model_call": …}`: what was added to the actor's transcript since its last call (by message and tool-call id), the system prompt if it changed, the tools on offer, the settings used, the reply, whether it was acted on or thrown away, how long the call took, and the endpoint's answer as it was received. Together with the messages and tool results in the log, that is enough to rebuild every request exactly. The `llm` module's `ModelCall` documents it.
 
 ## License
 

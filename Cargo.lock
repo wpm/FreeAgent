@@ -1478,6 +1478,7 @@ dependencies = [
  "futures",
  "humantime",
  "model-discovery",
+ "rand 0.10.5",
  "reqwest 0.12.28",
  "secrecy",
  "serde",
@@ -1511,6 +1512,7 @@ dependencies = [
  "free-agent",
  "free-agent-adder",
  "free-agent-twenty-questions",
+ "free-agent-werewolf",
  "humantime",
  "model-discovery",
  "serde",
@@ -1535,6 +1537,7 @@ dependencies = [
  "serde",
  "serde-wasm-bindgen",
  "serde_json",
+ "serde_yaml_ng",
  "wasm-bindgen",
  "wasm-bindgen-futures",
 ]
@@ -1564,6 +1567,22 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_yaml_ng",
+]
+
+[[package]]
+name = "free-agent-werewolf"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "clap",
+ "free-agent",
+ "humantime",
+ "humantime-serde",
+ "rand 0.10.5",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]

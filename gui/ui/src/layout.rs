@@ -133,6 +133,18 @@ pub fn placements(config: &Config) -> BTreeMap<String, Placement> {
     placed
 }
 
+/// Where the actors of the run that `event` starts are placed, players it
+/// dealt roles to among them; `None` for any event but a start.
+pub fn started(event: &Event) -> Option<BTreeMap<String, Placement>> {
+    let Event::Start { config, deal } = event else {
+        return None;
+    };
+    // A deal that is not of its configuration is a log nobody wrote; its
+    // speakers are then drawn in the chat's own way.
+    let dealt = config.as_ref().and_then(|c| c.with_deal(deal).ok());
+    Some(dealt.as_ref().map(placements).unwrap_or_default())
+}
+
 /// What a message's balloon says, or `None` for a thought, which is not
 /// an act in the world and is not shown. The balloon already names the
 /// speaker, so a broadcast shows its text alone; a message to particular
@@ -269,7 +281,46 @@ actors:
         assert_eq!(announcement(&log(json!({ "announce": 3 }))), None);
         assert_eq!(announcement(&log(json!({ "tool_call": {} }))), None);
         assert_eq!(announcement(&log(json!("announce"))), None);
-        assert_eq!(announcement(&Event::Start { config: None }), None);
+        let start = Event::Start {
+            config: None,
+            deal: Vec::new(),
+        };
+        assert_eq!(announcement(&start), None);
+    }
+
+    #[test]
+    fn players_are_placed_by_the_roles_they_were_dealt() {
+        let event: Event = serde_json::from_value(json!({
+            "event": "start",
+            "config": {
+                "players": { "count": 3, "kind": "llm", "roles": {
+                    "wolf": { "count": 1, "display": { "color": "red" } },
+                    "villager": { "display": { "color": "green" } },
+                } },
+                "actors": {},
+            },
+            "deal": [
+                { "name": "Alice", "role": "villager", "block": 0 },
+                { "name": "Bob", "role": "wolf", "block": 0 },
+                { "name": "Carol", "role": "villager", "block": 0 },
+            ],
+        }))
+        .unwrap();
+        let placed: Vec<_> = started(&event)
+            .unwrap()
+            .into_iter()
+            .map(|(name, p)| (name, p.side, p.color))
+            .collect();
+        let (red, green) = (named("red").unwrap(), named("green").unwrap());
+        assert_eq!(
+            placed,
+            [
+                row("Alice", Side::Left, green),
+                row("Bob", Side::Right, red),
+                row("Carol", Side::Left, green),
+            ]
+        );
+        assert_eq!(started(&Event::Stop { by: None }), None);
     }
 
     #[test]

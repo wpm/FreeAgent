@@ -54,7 +54,7 @@ pub struct ToolCall {
 }
 
 /// A tool as a model is shown it.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ToolSpec {
     /// What the model calls it by.
     pub name: String,
@@ -65,7 +65,7 @@ pub struct ToolSpec {
 }
 
 /// Whether the model must call a tool.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ToolChoice {
     /// It must call one.
@@ -102,6 +102,11 @@ pub struct Reply {
     /// The tools it called, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tool_calls: Vec<ToolCall>,
+    /// The endpoint's whole answer, as it was received, for the log: it may
+    /// report more than is read here, such as token counts. `null` when
+    /// there is none.
+    #[serde(skip)]
+    pub received: Value,
 }
 
 /// Why a request failed. The actor reads it: it retries a
@@ -248,7 +253,7 @@ pub(crate) fn body(request: &Request<'_>) -> Value {
 }
 
 /// The reply in a chat completion's JSON.
-pub(crate) fn reply(answer: &Value) -> anyhow::Result<Reply> {
+pub(crate) fn reply(answer: Value) -> anyhow::Result<Reply> {
     let message = answer
         .pointer("/choices/0/message")
         .ok_or_else(|| anyhow::anyhow!("no message in the answer: {answer}"))?;
@@ -273,7 +278,11 @@ pub(crate) fn reply(answer: &Value) -> anyhow::Result<Reply> {
             }
         })
         .collect();
-    Ok(Reply { text, tool_calls })
+    Ok(Reply {
+        text,
+        tool_calls,
+        received: answer,
+    })
 }
 
 /// Why the endpoint at `url` answered `request` with `status`, a failure,
@@ -328,7 +337,7 @@ impl Chat for Http {
         }
         let answer: Value = serde_json::from_str(&text)
             .map_err(|e| ChatError::Fatal(anyhow::anyhow!("{url}: not JSON: {e}")))?;
-        reply(&answer).map_err(ChatError::Fatal)
+        reply(answer).map_err(ChatError::Fatal)
     }
 }
 
@@ -430,9 +439,10 @@ mod tests {
                   "function": { "name": "say", "arguments": "not json" } }
             ]
         }}]});
-        let reply = reply(&answer).unwrap();
+        let reply = reply(answer.clone()).unwrap();
         assert_eq!(reply.text, None);
         assert_eq!(reply.tool_calls[0].arguments, json!({ "text": "hi" }));
         assert_eq!(reply.tool_calls[1].arguments, json!("not json"));
+        assert_eq!(reply.received, answer);
     }
 }

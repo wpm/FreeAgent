@@ -10,7 +10,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use async_trait::async_trait;
-use free_agent::{Actor, ActorSpec, Config, Context, Environment, Message, llm};
+use free_agent::{Actor, ActorSpec, Config, Context, Episode, Message, llm};
 
 /// Hears one message, keeps it, and stops the run.
 struct Ear(Rc<RefCell<Option<Message>>>);
@@ -46,7 +46,7 @@ actors:
     .unwrap();
     let heard = Rc::new(RefCell::new(None));
     let kind = llm::Kind::new();
-    let env = Environment::from_config(
+    let episode = Episode::from_config(
         &config,
         |spec: &ActorSpec| -> anyhow::Result<Box<dyn Actor>> {
             match spec.kind {
@@ -59,7 +59,7 @@ actors:
     .unwrap();
     tokio::time::timeout(
         std::time::Duration::from_secs(120),
-        env.start(std::future::pending()),
+        episode.start(std::future::pending()),
     )
     .await
     .expect("no greeting within two minutes")

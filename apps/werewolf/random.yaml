@@ -1,0 +1,23 @@
+# Werewolf with seven players who have no model: they say nothing, and vote
+# at random. It costs nothing, needs no key, and is over in seconds.
+#
+#   cargo run -p free-agent-werewolf -- apps/werewolf/random.yaml --log game.jsonl
+
+actors:
+  environment:
+    kind: werewolf
+    thoughts: [start]
+    # Votes at random seldom reach a majority, so most phases run to their
+    # limit.
+    night: 2s
+    day: 2s
+    settle: 1s
+
+players:
+  count: 7
+  kind: random
+  roles:
+    werewolf: { count: 2, display: { color: red } }
+    doctor: { count: 1, display: { color: green } }
+    seer: { count: 1, display: { color: purple } }
+    villager: { display: { color: blue } }

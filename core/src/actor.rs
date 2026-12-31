@@ -17,7 +17,7 @@ use crate::{Event, Message};
 
 /// An actor: given one message, it may send any number of messages.
 ///
-/// The environment may call `handle` many times at once for the same actor,
+/// The episode may call `handle` many times at once for the same actor,
 /// for received messages and thoughts alike, in no guaranteed order. The
 /// calls are concurrent but not parallel: they all run on one thread,
 /// taking turns at each `.await`. Any history, or any notion of a message
@@ -33,8 +33,8 @@ pub trait Actor {
     ///
     /// # Errors
     ///
-    /// An error stops the run: the environment logs it as an
-    /// [`Event::Error`] and [`Environment::start`](crate::Environment::start)
+    /// An error stops the run: the episode logs it as an
+    /// [`Event::Error`] and [`Episode::start`](crate::Episode::start)
     /// returns it.
     async fn handle(&self, message: Message, ctx: &Context) -> anyhow::Result<()>;
 }
@@ -47,7 +47,7 @@ pub trait Actor {
 /// The actor's own state lives in the actor struct, not here. A context is
 /// passed in rather than stored in the actor because it needs the run's
 /// table of mailboxes, which exists only once every actor has been built
-/// and the environment has started. Keeping it out of the actor also leaves
+/// and the episode has started. Keeping it out of the actor also leaves
 /// the actor struct holding only what the actor itself knows.
 ///
 /// Each actor has one context for the whole run, which every handler call
@@ -66,7 +66,7 @@ pub struct Context<'run> {
 /// ([`Message::is_thought`]).
 pub(crate) type Mailbox = UnboundedSender<Message>;
 
-/// A thought waiting for its time: when `due` comes, the environment puts
+/// A thought waiting for its time: when `due` comes, the episode puts
 /// `payload` on actor `actor`'s queue as a thought.
 pub(crate) struct Timer {
     pub(crate) actor: usize,
@@ -81,7 +81,7 @@ pub(crate) struct RunServices {
     pub(crate) mailboxes: BTreeMap<String, Mailbox>,
     pub(crate) logger: Logger,
     /// Where [`Context::think_after`] sends new timers, for the
-    /// environment's loop to keep until they are due.
+    /// episode's loop to keep until they are due.
     pub(crate) timers: UnboundedSender<Timer>,
     pub(crate) stopped: CancellationToken,
 }

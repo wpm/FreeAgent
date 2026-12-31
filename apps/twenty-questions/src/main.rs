@@ -11,7 +11,7 @@ use std::path::PathBuf;
 
 use anyhow::Context as _;
 use clap::{Parser, Subcommand};
-use free_agent::{Config, Environment};
+use free_agent::{Config, Episode};
 use free_agent_twenty_questions::build;
 use free_agent_twenty_questions::score::{Marks, score};
 
@@ -46,7 +46,7 @@ enum Command {
     },
 }
 
-// Actors run concurrently on one thread; see `Environment::start`.
+// Actors run concurrently on one thread; see `Episode::start`.
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
@@ -84,12 +84,13 @@ async fn play(config: &std::path::Path, log: &std::path::Path) -> anyhow::Result
     } else {
         Box::new(File::create(log)?)
     };
-    let env = Environment::from_config(&config, build, out)?;
-    env.start(async {
-        // If Ctrl-C cannot be watched, only an actor can stop the run.
-        if tokio::signal::ctrl_c().await.is_err() {
-            std::future::pending::<()>().await;
-        }
-    })
-    .await
+    let episode = Episode::from_config(&config, build, out)?;
+    episode
+        .start(async {
+            // If Ctrl-C cannot be watched, only an actor can stop the run.
+            if tokio::signal::ctrl_c().await.is_err() {
+                std::future::pending::<()>().await;
+            }
+        })
+        .await
 }

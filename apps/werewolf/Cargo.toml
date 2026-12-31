@@ -1,0 +1,30 @@
+[package]
+name = "free-agent-werewolf"
+version = "0.0.0"
+edition = "2024"
+description = "Werewolf on Free Agent: an environment in code that runs the game, and players who talk and vote through it"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/wpm/FreeAgent"
+publish = false
+
+[[bin]]
+name = "werewolf"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+async-trait = "0.1"
+clap = { version = "4", features = ["derive"] }
+free-agent = { path = "../../core" }
+humantime = "2"
+humantime-serde = "1"
+rand = "0.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt", "signal"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["test-util", "time"] }
+
+[lints]
+workspace = true
