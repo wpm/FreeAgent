@@ -103,7 +103,7 @@ pub enum Outcome {
     /// It was acted on, and is in the transcript.
     ActedOn,
     /// It called no tool. It is in the transcript, and the model is asked
-    /// again.
+    /// again. If it was empty, with no text either, requests leave it out.
     AskedAgain,
     /// It was thrown away, and is not in the transcript: messages had
     /// arrived, or the actor gave up asking for a tool call.
