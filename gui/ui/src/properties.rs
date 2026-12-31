@@ -11,7 +11,7 @@ use leptos::task::spawn_local;
 use serde_json::{Value, json};
 
 use crate::keyboard::{self, OVER};
-use crate::picker::{ModelPicker, ModelSpec};
+use crate::picker::{KeyField, ModelPicker, ModelSpec};
 use crate::target::{Row, editable, rows, tidy, users};
 use crate::tauri;
 use crate::{Default as BuiltIn, Loaded, save};
@@ -429,6 +429,7 @@ fn General(draft: RwSignal<Draft>, edit: Callback<Edit>) -> impl IntoView {
             edit.run(Box::new(move |draft| draft.default_model = model.clone()));
         }
     };
+    let endpoint = RwSignal::new(None);
     view! {
         <div class="field">
             <span>"Default model"</span>
@@ -438,11 +439,13 @@ fn General(draft: RwSignal<Draft>, edit: Callback<Edit>) -> impl IntoView {
                 whose="default"
                 unset="None chosen"
                 required=true
+                endpoint=endpoint
             />
             <small>
                 "For actors whose configuration names no model, in their settings or in defaults:."
             </small>
         </div>
+        <KeyField endpoint=endpoint />
     }
 }
 

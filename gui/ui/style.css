@@ -107,6 +107,11 @@ td small { display: block; color: var(--rc-muted, GrayText); }
 table { border-collapse: collapse; width: 100%; }
 th, td { text-align: left; padding: 0.3rem 0.5rem; border-bottom: 1px solid color-mix(in srgb, currentColor 10%, transparent); }
 
+.field + .field { margin-top: 1.25rem; }
+.key { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+.key input { width: 20rem; }
+.key .error { margin: 0; }
+
 .picker { display: inline-flex; flex-wrap: wrap; gap: 0.3rem; align-items: center; }
 .picker select { font: inherit; max-width: 16rem; }
 .picker small { color: var(--rc-muted, GrayText); }
