@@ -29,7 +29,7 @@ on:
     paths:
       - .github/workflows/release-free-agent.yml
       - .github/scripts/**
-      - gui/tauri.conf.json
+      - gui/*.conf.json
 
 permissions:
   contents: write # the release's notes and assets
@@ -78,9 +78,36 @@ jobs:
           gh release view "$TAG" --json body --jq .body | .github/scripts/release-body.sh "$VERSION" > notes.md
           gh release edit "$TAG" --notes-file notes.md
 
+  # The front end is the same on every platform, so it is built once, and
+  # where Trunk's tools run: they need a newer glibc than the Ubuntu that
+  # the arm64 installers are built on.
+  frontend:
+    name: Build the front end
+    needs: notes
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release
+      # The version ci.yml builds with.
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: trunk@0.22.3
+      - run: .github/scripts/stamp-version.sh "$TAG"
+      - run: trunk build --release
+        working-directory: gui/ui
+      - uses: actions/upload-artifact@v7
+        with:
+          name: frontend
+          path: gui/ui/dist
+
   build:
     name: Build for ${{ matrix.name }}
-    needs: notes
+    needs: frontend
     strategy:
       fail-fast: false
       matrix:
@@ -89,23 +116,20 @@ jobs:
           # has to know which Mac they have.
           - name: macOS
             os: macos-latest
-            targets: wasm32-unknown-unknown,aarch64-apple-darwin,x86_64-apple-darwin
+            targets: aarch64-apple-darwin,x86_64-apple-darwin
             args: --target universal-apple-darwin --bundles app,dmg
           # The oldest Ubuntu GitHub runs: what is built there runs with
           # its glibc and webkit, and anything newer.
           - name: Linux x86_64
             os: ubuntu-22.04
-            targets: wasm32-unknown-unknown
             args: --bundles deb,rpm,appimage
           - name: Linux arm64
             os: ubuntu-22.04-arm
-            targets: wasm32-unknown-unknown
             args: --bundles deb,rpm,appimage
           # No .msi: its versions cannot be prereleases, and the setup.exe
           # does as much.
           - name: Windows
             os: windows-latest
-            targets: wasm32-unknown-unknown
             args: --bundles nsis
     runs-on: ${{ matrix.os }}
     steps:
@@ -116,10 +140,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: release
-      # The version ci.yml builds with.
-      - uses: taiki-e/install-action@v2
+      - uses: actions/download-artifact@v8
         with:
-          tool: trunk@0.22.3
+          name: frontend
+          path: gui/ui/dist
       # What Tauri needs, as in ci.yml, plus what the AppImage bundler uses
       # and a screen to start the app on.
       - if: runner.os == 'Linux'
@@ -148,9 +172,10 @@ jobs:
         id: version
         shell: bash
         run: .github/scripts/stamp-version.sh "$TAG"
-      # Runs `tauri build`, which runs Trunk first, then uploads the
-      # bundles to the release, or keeps a trial's as workflow artifacts.
-      # Update bundles are made only here, since they need the signing key.
+      # Runs `tauri build`, then uploads the bundles to the release, or
+      # keeps a trial's as workflow artifacts. release.conf.json has the
+      # update bundles made, which need the signing key, and leaves out the
+      # front end, which is built already.
       - id: tauri
         uses: tauri-apps/tauri-action@v1
         env:
@@ -162,7 +187,7 @@ jobs:
           releaseId: ${{ github.event.release.id }}
           uploadWorkflowArtifacts: ${{ github.event_name != 'release' }}
           uploadUpdaterJson: ${{ github.event_name == 'release' }}
-          args: ${{ matrix.args }} --config updates.conf.json
+          args: ${{ matrix.args }} --config release.conf.json
       - name: The macOS app is signed, has the version and starts
         if: runner.os == 'macOS'
         env:
