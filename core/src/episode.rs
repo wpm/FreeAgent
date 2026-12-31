@@ -1,11 +1,14 @@
 //! The [`Episode`]: one run of many actors, from start to stop.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::io::Write;
 
 use anyhow::{Context as _, bail};
 use futures::StreamExt;
 use futures::stream::{FuturesUnordered, SelectAll};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 use serde_json::Value;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use tokio_stream::wrappers::UnboundedReceiverStream;
@@ -28,13 +31,52 @@ pub struct ActorSpec<'a> {
     /// Its kind, which decides what the builder makes.
     pub kind: &'a str,
     /// Its own settings merged over the configuration's defaults (see
-    /// [`Config::settings`]), for the kind to deserialize into its own
-    /// type.
+    /// [`Config::settings`]). A kind gets them as its own type with
+    /// [`read`](Self::read).
     pub settings: ActorSettings,
     /// The whole configuration: its named prompts, and the other actors,
     /// with any `players:` already made actors of (see
     /// [`Config::with_deal`]).
     pub config: &'a Config,
+    /// What the settings lack and [`read`](Self::read) filled in.
+    filled_in: RefCell<ActorSettings>,
+}
+
+impl<'a> ActorSpec<'a> {
+    /// The spec of the actor called `name` in `config`, or `None` if it has
+    /// no such actor.
+    pub fn new(name: &'a str, config: &'a Config) -> Option<Self> {
+        Some(ActorSpec {
+            name,
+            kind: &config.actors.get(name)?.kind,
+            settings: config.settings(name)?,
+            config,
+            filled_in: RefCell::default(),
+        })
+    }
+
+    /// The actor's settings as `T`, the type of its kind or of one of its
+    /// tools. Whatever `T` fills in for a setting the configuration leaves
+    /// out goes in the log's copy of the configuration, so that the log has
+    /// every setting the run used. One that `T` leaves at nothing (`None`)
+    /// stays out.
+    ///
+    /// # Errors
+    ///
+    /// When the settings do not fit `T`. The error names the actor.
+    pub fn read<T: Serialize + DeserializeOwned>(&self) -> anyhow::Result<T> {
+        let read = || -> serde_json::Result<T> {
+            let settings: T = serde_json::from_value(Value::Object(self.settings.clone()))?;
+            if let Value::Object(all) = serde_json::to_value(&settings)? {
+                let missing = all
+                    .into_iter()
+                    .filter(|(key, value)| !value.is_null() && !self.settings.contains_key(key));
+                self.filled_in.borrow_mut().extend(missing);
+            }
+            Ok(settings)
+        };
+        read().with_context(|| format!("{:?}'s settings", self.name))
+    }
 }
 
 struct Entry {
@@ -74,7 +116,8 @@ impl Episode {
     /// start. `build` makes each actor from its [`ActorSpec`]: the kind its
     /// configuration names, and its settings merged with the defaults. The
     /// kinds are the program's own, such as an app's. The log's `start` event
-    /// carries `config`.
+    /// carries `config`, with the settings it leaves out filled in (see
+    /// [`ActorSpec::read`]).
     ///
     /// Any `players:` are all alike. A game with roles uses
     /// [`dealt`](Self::dealt).
@@ -95,7 +138,8 @@ impl Episode {
     /// As [`from_config`](Self::from_config), for a game whose players have
     /// roles, which are dealt to them at random. `build` is handed the deal
     /// too, for the actor that runs the game. The log's `start` event carries
-    /// `config` as it was written, and the deal.
+    /// `config`, with its `players:` as they were written but for the
+    /// settings they leave out, and the deal.
     ///
     /// # Errors
     ///
@@ -131,20 +175,21 @@ impl Episode {
             );
         }
         let mut episode = Episode::new(log);
-        episode.config = Some(config.clone());
         episode.deal = deal.logged();
+        let mut complete = config.clone();
         let config = &config.with_deal(&episode.deal)?;
         for (name, actor) in &config.actors {
-            let spec = ActorSpec {
-                name,
-                kind: &actor.kind,
-                // Cannot fail: the actor is in the configuration.
-                settings: config.settings(name).unwrap_or_default(),
-                config,
+            // Always there: the name is from the same configuration.
+            let Some(spec) = ActorSpec::new(name, config) else {
+                continue;
             };
             let built = build(&spec, deal).with_context(|| format!("building actor {name:?}"))?;
+            if let Some(settings) = complete.settings_mut(name, &episode.deal) {
+                settings.extend(spec.filled_in.into_inner());
+            }
             episode.add(name.clone(), built, actor.thoughts.clone())?;
         }
+        episode.config = Some(complete);
         Ok(episode)
     }
 

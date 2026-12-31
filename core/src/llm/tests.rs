@@ -942,12 +942,7 @@ fn bad_settings_are_errors_that_name_the_actor() {
         ),
     ] {
         let config = Config::from_yaml(yaml).unwrap();
-        let spec = ActorSpec {
-            name: "a",
-            kind: "llm",
-            settings: config.settings("a").unwrap(),
-            config: &config,
-        };
+        let spec = ActorSpec::new("a", &config).unwrap();
         let Err(error) = kind.build_with(&spec, Box::new(Scripted::default())) else {
             panic!("built {yaml}");
         };

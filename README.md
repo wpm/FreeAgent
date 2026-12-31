@@ -181,7 +181,7 @@ actors:
 
 `defaults:` holds settings every actor shares, and `prompts:` holds named text that `llm` actors build their prompts from. `game_rules:` holds text like it that is part of the game rather than of how somebody plays it, which the desktop app neither shows nor lets anyone change. `name:` is what the app calls the configuration. [three-players.yaml](apps/twenty-questions/three-players.yaml) uses them all.
 
-Only the default configurations have `game_rules:`. A file the app saves says `based_on: twenty-questions/three-players` instead, and gets the rules of that default whenever it is loaded, in the app or on the command line. It cannot have rules of its own beside them. A run's log has the whole configuration, rules included, so running it again uses the rules it was played with.
+Only the default configurations have `game_rules:`. A file the app saves says `based_on: twenty-questions/three-players` instead, and gets the rules of that default whenever it is loaded, in the app or on the command line. It cannot have rules of its own beside them. A run's log has the whole configuration, so running it again uses what it was played with: the rules, and a value for every setting the file left out, such as `max_tokens`. A setting that is still absent there was not used: no temperature was sent to the model, or a night had no time limit. A `seed` left out stays out too, so that running the log again plays a new game.
 
 A game can give its number of players instead of naming each one, and say how each role is set up. Who has which role is dealt at random for every episode, and the configuration has no way to say it:
 

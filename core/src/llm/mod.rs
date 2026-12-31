@@ -76,7 +76,7 @@ use std::time::Duration;
 use anyhow::{Context as _, bail};
 use async_trait::async_trait;
 use model_discovery::ModelSpec;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
@@ -106,7 +106,7 @@ const ATTEMPTS: u32 = 3;
 
 /// An LLM actor's settings, from its configuration merged with the
 /// defaults. Other keys are left for its tools.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct LlmSettings {
     /// Names of prompt parts, from the configuration's `prompts:`, joined
     /// in order.
@@ -122,12 +122,16 @@ pub struct LlmSettings {
     #[serde(default)]
     pub temperature: Option<f64>,
     /// The most tokens a reply may have.
-    #[serde(default)]
-    pub max_tokens: Option<u32>,
+    #[serde(default = "max_tokens")]
+    pub max_tokens: u32,
     /// Whether to throw a reply away and ask again when messages arrived
     /// while the model was being called. It does unless told not to.
     #[serde(default = "yes")]
     pub reconsider: bool,
+}
+
+fn max_tokens() -> u32 {
+    DEFAULT_MAX_TOKENS
 }
 
 fn yes() -> bool {
@@ -176,7 +180,7 @@ impl Kind {
     /// As [`build_with`](Self::build_with), or when the model's key cannot
     /// be found.
     pub fn build(&self, spec: &ActorSpec) -> anyhow::Result<Box<dyn Actor>> {
-        let settings = self.settings(spec)?;
+        let settings: LlmSettings = spec.read()?;
         let model = self.model(spec, &settings)?;
         #[cfg(feature = "os-keychain")]
         let keys = crate::models::keychain();
@@ -204,7 +208,7 @@ impl Kind {
 
     /// The actor itself, for tests that look inside it.
     fn actor(&self, spec: &ActorSpec, chat: Box<dyn Chat>) -> anyhow::Result<LlmActor> {
-        let settings = self.settings(spec)?;
+        let settings: LlmSettings = spec.read()?;
         let model = self.model(spec, &settings)?.model;
         let mut parts = Vec::new();
         for name in &settings.prompt {
@@ -238,17 +242,12 @@ impl Kind {
             others,
             model,
             temperature: settings.temperature,
-            max_tokens: settings.max_tokens.unwrap_or(DEFAULT_MAX_TOKENS),
+            max_tokens: settings.max_tokens,
             reconsider: settings.reconsider,
             chat,
             tools,
             state: RefCell::new(State::default()),
         })
-    }
-
-    fn settings(&self, spec: &ActorSpec) -> anyhow::Result<LlmSettings> {
-        serde_json::from_value(Value::Object(spec.settings.clone()))
-            .with_context(|| format!("{:?}'s settings", spec.name))
     }
 
     fn model(&self, spec: &ActorSpec, settings: &LlmSettings) -> anyhow::Result<ModelSpec> {

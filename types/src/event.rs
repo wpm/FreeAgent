@@ -15,7 +15,8 @@ pub enum Event {
     /// The program started the episode.
     Start {
         /// The configuration the run's actors were built from, enough to
-        /// run the same setup again. Absent when the program added the
+        /// run the same setup again: with the game's rules, and with the
+        /// settings it left out as the actors filled them in. Absent when the program added the
         /// actors itself.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         config: Option<Box<Config>>,

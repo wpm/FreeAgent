@@ -42,7 +42,7 @@ const TIME_UP: &str = "time up";
 const GRACE_OVER: &str = "grace over";
 
 /// The host's settings that `classify` reads.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 struct HostSettings {
     /// The object; the host's model picks one when absent.
     #[serde(default)]
@@ -148,7 +148,7 @@ pub struct Classify {
 /// When the host's `secret`, `time_limit` or `questions` setting is
 /// malformed.
 pub fn make(spec: &ActorSpec) -> anyhow::Result<Box<dyn Tool>> {
-    let settings: HostSettings = serde_json::from_value(Value::Object(spec.settings.clone()))?;
+    let settings: HostSettings = spec.read()?;
     let game = Game {
         secret: settings.secret.clone(),
         ..Game::default()

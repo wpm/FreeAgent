@@ -48,7 +48,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-use anyhow::{Context as _, bail};
+use anyhow::bail;
 use async_trait::async_trait;
 use free_agent::social::{
     Ballot, Choice, Closed, Discussion, Heard, Options, Reveal, SETTLE, Table, all_agree, most,
@@ -57,13 +57,13 @@ use free_agent::{Actor, ActorSpec, Context, Deal, Message};
 use rand::rngs::StdRng;
 use rand::seq::IndexedRandom;
 use rand::{Rng, SeedableRng};
-use serde::Deserialize;
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
 
 use crate::{Role, Side, words};
 
 /// The environment's settings.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 struct Settings {
     /// The most a night may take.
     #[serde(default, with = "humantime_serde")]
@@ -434,8 +434,7 @@ impl Werewolf {
     /// game with, a player has no role, or the game cannot be played: there
     /// is no werewolf, or the werewolves have won already.
     pub fn build(spec: &ActorSpec, deal: &Deal<Role>) -> anyhow::Result<Box<dyn Actor>> {
-        let settings: Settings = serde_json::from_value(Value::Object(spec.settings.clone()))
-            .with_context(|| format!("{:?}'s settings", spec.name))?;
+        let settings: Settings = spec.read()?;
         let thoughts = spec.config.actors.get(spec.name).map(|a| &a.thoughts);
         if thoughts.is_none_or(Vec::is_empty) {
             bail!("nothing begins the game: give it thoughts: [start]");
