@@ -1,4 +1,4 @@
-//! Runs of the environment with small actors: delivery, thoughts, timers,
+//! Runs of the episode with small actors: delivery, thoughts, timers,
 //! stopping and the log.
 
 use std::cell::RefCell;
@@ -9,7 +9,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use free_agent::{Actor, ActorSpec, Config, Context, Environment, Event, LoggedRun, Message};
+use free_agent::{
+    Actor, ActorSpec, Config, Context, Deal, Episode, Event, LoggedRun, Message, Players,
+};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::{Barrier, oneshot};
 
@@ -42,7 +45,7 @@ fn events(lines: &[Value]) -> Vec<&str> {
 }
 
 /// Waits for a second message before handling either, so it only finishes
-/// if the environment runs two of its handlers at once. If it ran them one
+/// if the episode runs two of its handlers at once. If it ran them one
 /// at a time, the first would wait forever.
 struct Pair(Barrier);
 
@@ -60,14 +63,15 @@ impl Actor for Pair {
 // only once every task is stuck, so it fires if and only if they deadlock.
 #[tokio::test(start_paused = true)]
 async fn one_actor_handles_several_messages_at_once() {
-    let mut env = Environment::new(Buffer::default());
-    env.add(
-        "pair",
-        Box::new(Pair(Barrier::new(2))),
-        vec![json!(1), json!(2)],
-    )
-    .unwrap();
-    tokio::time::timeout(Duration::from_secs(5), env.start(pending()))
+    let mut episode = Episode::new(Buffer::default());
+    episode
+        .add(
+            "pair",
+            Box::new(Pair(Barrier::new(2))),
+            vec![json!(1), json!(2)],
+        )
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), episode.start(pending()))
         .await
         .expect("handlers ran one at a time")
         .unwrap();
@@ -94,14 +98,16 @@ impl Actor for Ruminator {
 #[tokio::test]
 async fn stop_from_outside_ends_the_run_cleanly() {
     let log = Buffer::default();
-    let mut env = Environment::new(log.clone());
+    let mut episode = Episode::new(log.clone());
     let (tell, reached_ten) = oneshot::channel();
     let ruminator = Ruminator {
         reached_ten: RefCell::new(Some(tell)),
     };
-    env.add("ruminator", Box::new(ruminator), vec![json!(0)])
+    episode
+        .add("ruminator", Box::new(ruminator), vec![json!(0)])
         .unwrap();
-    env.start(async { reached_ten.await.unwrap() })
+    episode
+        .start(async { reached_ten.await.unwrap() })
         .await
         .unwrap();
 
@@ -132,10 +138,11 @@ impl Actor for Faulty {
 #[tokio::test]
 async fn a_failing_handler_stops_the_run_with_its_error() {
     let log = Buffer::default();
-    let mut env = Environment::new(log.clone());
-    env.add("faulty", Box::new(Faulty), vec![json!(null)])
+    let mut episode = Episode::new(log.clone());
+    episode
+        .add("faulty", Box::new(Faulty), vec![json!(null)])
         .unwrap();
-    let error = env.start(pending()).await.unwrap_err();
+    let error = episode.start(pending()).await.unwrap_err();
     assert!(format!("{error:#}").contains("unknown actor \"nobody\""));
     assert_eq!(
         events(&log.lines()),
@@ -172,7 +179,7 @@ async fn builders_get_settings_merged_with_the_defaults() {
     )
     .unwrap();
     let log = Buffer::default();
-    Environment::from_config(&config, build, log.clone())
+    Episode::from_config(&config, build, log.clone())
         .unwrap()
         .start(pending())
         .await
@@ -186,7 +193,7 @@ async fn builders_get_settings_merged_with_the_defaults() {
 async fn a_configuration_builds_its_actors_with_their_thoughts() {
     let config = Config::from_yaml("actors: { a: { kind: impatient, thoughts: [go] } }").unwrap();
     let log = Buffer::default();
-    Environment::from_config(&config, build, log.clone())
+    Episode::from_config(&config, build, log.clone())
         .unwrap()
         .start(pending())
         .await
@@ -203,7 +210,7 @@ async fn a_configuration_builds_its_actors_with_their_thoughts() {
 #[test]
 fn unknown_kinds_are_refused_and_name_the_actor() {
     let bad_kind = Config::from_yaml("actors: { a: { kind: nope } }").unwrap();
-    let Err(error) = Environment::from_config(&bad_kind, build, Buffer::default()) else {
+    let Err(error) = Episode::from_config(&bad_kind, build, Buffer::default()) else {
         panic!("built an unknown kind");
     };
     let error = format!("{error:#}");
@@ -228,7 +235,7 @@ impl Write for Broken {
 #[tokio::test]
 async fn a_log_that_cannot_be_written_fails_the_run() {
     let config = Config::from_yaml("actors: { a: { kind: impatient, thoughts: [go] } }").unwrap();
-    let error = Environment::from_config(&config, build, Broken)
+    let error = Episode::from_config(&config, build, Broken)
         .unwrap()
         .start(pending())
         .await
@@ -265,15 +272,16 @@ impl Actor for Sleeper {
 #[tokio::test(start_paused = true)]
 async fn timers_become_thoughts_when_due() {
     let log = Buffer::default();
-    let mut env = Environment::new(log.clone());
+    let mut episode = Episode::new(log.clone());
     let seen = Rc::new(RefCell::new(Vec::new()));
     let sleeper = Sleeper {
         began: tokio::time::Instant::now(),
         seen: seen.clone(),
     };
-    env.add("sleeper", Box::new(sleeper), vec![json!("go")])
+    episode
+        .add("sleeper", Box::new(sleeper), vec![json!("go")])
         .unwrap();
-    env.start(pending()).await.unwrap();
+    episode.start(pending()).await.unwrap();
 
     let seen = seen.borrow();
     let seen: Vec<(&str, u64)> = seen.iter().map(|(w, t)| (w.as_str(), *t)).collect();
@@ -316,11 +324,12 @@ impl Actor for Impatient {
 #[tokio::test(start_paused = true)]
 async fn stop_drops_timers_not_yet_due() {
     let log = Buffer::default();
-    let mut env = Environment::new(log.clone());
-    env.add("impatient", Box::new(Impatient), vec![json!("go")])
+    let mut episode = Episode::new(log.clone());
+    episode
+        .add("impatient", Box::new(Impatient), vec![json!("go")])
         .unwrap();
     let began = tokio::time::Instant::now();
-    env.start(pending()).await.unwrap();
+    episode.start(pending()).await.unwrap();
 
     assert!(began.elapsed() < Duration::from_secs(3600));
     assert_eq!(
@@ -362,7 +371,7 @@ impl Actor for Speaker {
 async fn speak(to: Value) -> (anyhow::Result<()>, Vec<(String, Message)>, Vec<Value>) {
     let log = Buffer::default();
     let heard = Rc::new(RefCell::new(Vec::new()));
-    let mut env = Environment::new(log.clone());
+    let mut episode = Episode::new(log.clone());
     for name in ["a", "b", "c", "d"] {
         let thoughts = if name == "a" {
             vec![json!({ "to": to, "say": "hi" })]
@@ -372,9 +381,9 @@ async fn speak(to: Value) -> (anyhow::Result<()>, Vec<(String, Message)>, Vec<Va
         let speaker = Speaker {
             heard: heard.clone(),
         };
-        env.add(name, Box::new(speaker), thoughts).unwrap();
+        episode.add(name, Box::new(speaker), thoughts).unwrap();
     }
-    let result = env.start(pending()).await;
+    let result = episode.start(pending()).await;
     let heard = heard.borrow().clone();
     (result, heard, log.lines())
 }
@@ -441,7 +450,7 @@ async fn a_run_reads_back_from_its_log() {
     )
     .unwrap();
     let file = tempfile::NamedTempFile::new().unwrap();
-    Environment::from_config(&config, build, file.reopen().unwrap())
+    Episode::from_config(&config, build, file.reopen().unwrap())
         .unwrap()
         .start(pending())
         .await
@@ -453,6 +462,65 @@ async fn a_run_reads_back_from_its_log() {
         serde_json::to_string(&config).unwrap()
     );
     assert!(matches!(run.events.last(), Some(Event::Stop { by: Some(by) }) if by == "b"));
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Role {
+    Talker,
+    Listener,
+}
+
+#[tokio::test]
+async fn a_run_of_dealt_players_reads_back_with_its_deal() {
+    let config = Config::from_yaml(
+        "players:
+  count: 3
+  kind: told
+  roles:
+    talker: { count: 1, kind: impatient, thoughts: [go] }
+    listener:
+actors: { b: { kind: told } }",
+    )
+    .unwrap();
+    let deal = Players::new(&config)
+        .unwrap()
+        .give(&[Role::Listener, Role::Talker, Role::Listener])
+        .unwrap();
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let built = RefCell::new(Vec::new());
+    let make = |spec: &ActorSpec, deal: &Deal<Role>| {
+        built.borrow_mut().push((
+            spec.name.to_owned(),
+            deal.role(spec.name).map(|r| r == Role::Talker),
+            spec.config.actors.len(),
+        ));
+        build(spec)
+    };
+    Episode::from_deal(&config, &deal, make, file.reopen().unwrap())
+        .unwrap()
+        .start(pending())
+        .await
+        .unwrap();
+    assert_eq!(
+        *built.borrow(),
+        [
+            ("b".into(), None, 4),
+            ("Alice".into(), Some(false), 4),
+            ("Bob".into(), Some(true), 4),
+            ("Carol".into(), Some(false), 4),
+        ]
+    );
+    let run = LoggedRun::load(file.path()).unwrap();
+    assert_eq!(
+        serde_json::to_string(&run.config).unwrap(),
+        serde_json::to_string(&config).unwrap()
+    );
+    assert_eq!(run.deal, deal.logged());
+    assert!(matches!(run.events.last(), Some(Event::Stop { by: Some(by) }) if by == "Bob"));
+
+    let other = Config::from_yaml("actors: { b: { kind: told } }").unwrap();
+    assert!(Episode::from_deal(&other, &deal, make, std::io::sink()).is_err());
 }
 
 /// Counts what reached it, up to its last flush.
@@ -477,14 +545,14 @@ impl Write for Flushed {
 async fn every_event_is_flushed_as_it_happens() {
     let config = Config::from_yaml("actors: { a: { kind: impatient, thoughts: [go] } }").unwrap();
     let log = Flushed::default();
-    let mut env = Environment::from_config(&config, build, log.clone()).unwrap();
+    let mut episode = Episode::from_config(&config, build, log.clone()).unwrap();
     // The observer hears of an event just before it is written, so every
     // earlier one is already on disk.
     let seen = Rc::new(RefCell::new(Vec::new()));
-    env.observe({
+    episode.observe({
         let (seen, log) = (seen.clone(), log.clone());
         move |_| seen.borrow_mut().push(*log.flushed.borrow())
     });
-    env.start(pending()).await.unwrap();
+    episode.start(pending()).await.unwrap();
     assert_eq!(*seen.borrow(), [0, 1, 2, 3, 4]);
 }

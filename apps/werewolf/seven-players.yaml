@@ -1,0 +1,92 @@
+# Werewolf with seven players on one model: two werewolves, a doctor, a
+# seer and three villagers. Who is which is dealt at random every time.
+#
+#   cargo run -p free-agent-werewolf -- apps/werewolf/seven-players.yaml --log game.jsonl
+#
+# The models are Anthropic's, through its OpenAI-compatible API, with the
+# key ANTHROPIC_API_KEY from the keychain or the environment. No
+# temperature is set: Claude models from 4.7 on refuse one below 1.
+
+defaults:
+  model:
+    endpoint: { base_url: https://api.anthropic.com/v1, key_name: ANTHROPIC_API_KEY }
+    model: claude-haiku-5-5
+
+prompts:
+  rules: |
+    You are playing Werewolf, a game of talk and suspicion. Some of the
+    players are werewolves, and only the werewolves know which. Everyone
+    else is on the villagers' side, though some of them have a gift.
+
+    By night, the werewolves choose a player to kill. If there is a doctor,
+    the doctor protects one player, and if there is a seer, the seer learns
+    whether one player is a werewolf. By day, everyone alive talks and
+    votes on whom to banish. When a player dies, nobody is told what they
+    were. The villagers win once the last werewolf is dead. The werewolves
+    win once they are as many as everyone else.
+
+    A vote closes when more than half of the voters agree and nobody has
+    changed that for a short while, or when time runs out. Until then you
+    may switch your vote or take it back. By day, everyone sees who votes
+    for whom.
+
+  table-manners: |
+    Talk before you vote. Hear what the others have to say, and vote once
+    you have a reason to. When you vote, tell the others why. When somebody
+    accuses you, answer them. When somebody gives you a good reason, change
+    your mind.
+
+    Speak as people do around a table: a sentence or two at a time, to the
+    point, and in answer to what was just said. Say what is new. When you
+    have nothing to add, or want to hear from somebody else first, call
+    wait. If you want to come back to something later, leave yourself a
+    note with think.
+
+    Only what you say with speak is heard, and only what you do with vote
+    counts. Never speak for another player, and never make up something
+    that has not happened.
+
+  villager: |
+    You are a villager. You have no gift but your wits. Find the
+    werewolves: look at who accuses whom, who follows a vote without a
+    reason, who kept quiet, and who gained from the last death. Persuade
+    the others to banish them.
+
+  doctor: |
+    You are the doctor. Each night, protect the player you think the
+    werewolves want dead. You cannot protect yourself. By day, find the
+    werewolves with everyone else. The werewolves would like to know who
+    you are, so think before you tell anyone.
+
+  seer: |
+    You are the seer. Each night, choose a player, and you learn whether
+    they are a werewolf. By day, use what you know to get the werewolves
+    banished. The werewolves will want you dead once they know who you
+    are, so choose well when to say it, and be ready to be doubted.
+
+  werewolf: |
+    You are a werewolf. By night, talk with the other werewolves, if there
+    are any, and agree on whom to kill: whoever is most dangerous to you.
+    By day, pass for a villager. Accuse, defend and vote as a villager
+    would, and get villagers banished. Do not give away the other
+    werewolves, and do not say by day what you said by night.
+
+players:
+  count: 7
+  kind: llm
+  tools: [speak, vote, think, wait]
+  # A player says what it drafted, even if somebody spoke meanwhile.
+  reconsider: false
+  roles:
+    werewolf: { count: 2, prompt: [rules, table-manners, werewolf], display: { color: red } }
+    doctor: { count: 1, prompt: [rules, table-manners, doctor], display: { color: green } }
+    seer: { count: 1, prompt: [rules, table-manners, seer], display: { color: purple } }
+    villager: { prompt: [rules, table-manners, villager], display: { color: blue } }
+
+actors:
+  environment:
+    kind: werewolf
+    thoughts: [start]
+    night: 2m      # the most a night may take
+    day: 8m        # the most a day may take
+    settle: 20s    # how long a majority must stand

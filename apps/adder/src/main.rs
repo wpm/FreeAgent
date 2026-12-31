@@ -5,7 +5,7 @@ use std::io::Write;
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
-use free_agent::{Config, Environment};
+use free_agent::{Config, Episode};
 use free_agent_adder::build;
 
 #[derive(Parser)]
@@ -30,7 +30,7 @@ enum Command {
     },
 }
 
-// Actors run concurrently on one thread; see `Environment::start`.
+// Actors run concurrently on one thread; see `Episode::start`.
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> anyhow::Result<()> {
     match Cli::parse().command {
@@ -40,14 +40,15 @@ async fn main() -> anyhow::Result<()> {
                 Some(path) => Box::new(File::create(path)?),
                 None => Box::new(std::io::stdout()),
             };
-            let env = Environment::from_config(&config, build, out)?;
-            env.start(async {
-                // If Ctrl-C cannot be watched, only an actor can stop the run.
-                if tokio::signal::ctrl_c().await.is_err() {
-                    std::future::pending::<()>().await;
-                }
-            })
-            .await
+            let episode = Episode::from_config(&config, build, out)?;
+            episode
+                .start(async {
+                    // If Ctrl-C cannot be watched, only an actor can stop the run.
+                    if tokio::signal::ctrl_c().await.is_err() {
+                        std::future::pending::<()>().await;
+                    }
+                })
+                .await
         }
     }
 }

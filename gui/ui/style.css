@@ -55,6 +55,8 @@ button.icon { border: none; font-size: 1.2rem; padding: 0.2rem 0.4rem; }
   border-radius: 10px;
   padding: 1rem 1.25rem;
   width: min(36rem, 90vw);
+  max-height: 90vh;
+  overflow-y: auto;
   box-shadow: 0 10px 40px rgb(0 0 0 / 0.3);
 }
 .modal > header { display: flex; justify-content: space-between; align-items: center; }
@@ -66,6 +68,9 @@ button.icon { border: none; font-size: 1.2rem; padding: 0.2rem 0.4rem; }
 
 .field { display: grid; gap: 0.3rem; }
 .field input { font: inherit; padding: 0.3rem 0.5rem; }
+.prompt { margin: 0.75rem 0; }
+.field textarea { font: inherit; padding: 0.4rem 0.5rem; resize: vertical; }
+td small { display: block; color: var(--rc-muted, GrayText); }
 .field small { color: var(--rc-muted, GrayText); }
 
 table { border-collapse: collapse; width: 100%; }
@@ -79,7 +84,7 @@ th, td { text-align: left; padding: 0.3rem 0.5rem; border-bottom: 1px solid colo
 .picker { display: inline-flex; flex-wrap: wrap; gap: 0.3rem; align-items: center; }
 .picker select { font: inherit; max-width: 16rem; }
 .picker small { color: var(--rc-muted, GrayText); }
-input.temperature { font: inherit; width: 5rem; }
+input:is(.temperature, .count) { font: inherit; width: 5rem; }
 .actions { display: flex; align-items: center; gap: 0.5rem; }
 .actions .spacer { flex: 1; }
 .actions .error { margin: 0; }

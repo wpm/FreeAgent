@@ -14,6 +14,10 @@
 //! is ever blocked from speaking; the actor simply looks up before it
 //! speaks.
 //!
+//! With the setting `reconsider: false` it does not look up: it acts on the
+//! reply as it stands, and then calls the model again with the messages
+//! that arrived.
+//!
 //! ```mermaid
 //! stateDiagram-v2
 //!   [*] --> Idle
@@ -21,8 +25,12 @@
 //!   Calling --> Calling: message arrives (it waits)
 //!   Calling --> Deciding: model replies
 //!   Deciding --> Calling: messages arrived (log the draft, reconsider)
+//!   Deciding --> Calling: act on the tool calls, with messages waiting
 //!   Deciding --> Idle: act on the tool calls
 //! ```
+//!
+//! Each call is logged with what the model had in front of it, so that the
+//! log alone tells what every reply answered (see [`ModelCall`]).
 //!
 //! The model is behind the [`Chat`] trait; [`Http`] speaks
 //! OpenAI-compatible chat completions to the [`ModelSpec`]'s endpoint,
@@ -37,12 +45,13 @@
 //!   alice:
 //!     kind: llm
 //!     prompt: [friendly]       # names from prompts:, joined in order
-//!     tools: [say, wait]       # say and wait, or tools an app registers
+//!     tools: [say, wait]       # say, wait, think, speak and vote, or an app's own
 //!     model:                   # usually in defaults:
 //!       endpoint: { base_url: https://api.anthropic.com/v1, key_name: ANTHROPIC_API_KEY }
 //!       model: claude-haiku-5-5
 //!     temperature: 1.0         # optional
 //!     max_tokens: 1024         # optional
+//!     reconsider: true         # optional
 //! ```
 //!
 //! Every reply must call a tool (`tool_choice: required`). Some models
@@ -57,6 +66,7 @@
 //! `"temperature": null`, records that it was not used.
 
 mod chat;
+mod record;
 mod tool;
 
 use std::cell::RefCell;
@@ -68,10 +78,13 @@ use async_trait::async_trait;
 use model_discovery::ModelSpec;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use tokio::time::Instant;
 
 pub use chat::{Chat, ChatError, Http, Reply, Request, ToolCall, ToolChoice, ToolSpec, Turn};
-pub use tool::{MakeTool, Say, Tool, ToolContext, ToolResult, Wait};
+pub use record::{Added, ModelCall, Outcome};
+pub use tool::{MakeTool, Say, Think, Tool, ToolContext, ToolResult, Wait};
 
+use crate::social::Told;
 use crate::{Actor, ActorSpec, Context, Message};
 
 /// The name of the kind.
@@ -111,6 +124,14 @@ pub struct LlmSettings {
     /// The most tokens a reply may have.
     #[serde(default)]
     pub max_tokens: Option<u32>,
+    /// Whether to throw a reply away and ask again when messages arrived
+    /// while the model was being called. It does unless told not to.
+    #[serde(default = "yes")]
+    pub reconsider: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// Builds `llm` actors, from the tools they may name.
@@ -128,15 +149,22 @@ impl Default for Kind {
 }
 
 impl Kind {
-    /// The kind with the built-in tools, `say` and `wait`.
+    /// The kind with the built-in tools: `say`, `wait`, `think`, `speak`
+    /// and `vote`.
     pub fn new() -> Self {
         Self::default()
     }
 
     /// Lets actors name the tool `name`, made by `make`.
+    ///
+    /// # Panics
+    ///
+    /// When there is already a tool called `name`. That is a mistake in the
+    /// program, which may put together the tools of several apps.
     #[must_use]
     pub fn tool(mut self, name: &str, make: MakeTool) -> Self {
-        self.tools.insert(name.to_owned(), make);
+        let before = self.tools.insert(name.to_owned(), make);
+        assert!(before.is_none(), "there are two tools called {name:?}");
         self
     }
 
@@ -211,6 +239,7 @@ impl Kind {
             model,
             temperature: settings.temperature,
             max_tokens: settings.max_tokens.unwrap_or(DEFAULT_MAX_TOKENS),
+            reconsider: settings.reconsider,
             chat,
             tools,
             state: RefCell::new(State::default()),
@@ -239,6 +268,7 @@ pub struct LlmActor {
     model: String,
     temperature: Option<f64>,
     max_tokens: u32,
+    reconsider: bool,
     chat: Box<dyn Chat>,
     tools: Vec<Box<dyn Tool>>,
     state: RefCell<State>,
@@ -248,6 +278,10 @@ pub struct LlmActor {
 struct State {
     /// The transcript the model sees.
     history: Vec<Turn>,
+    /// What was added to it since the last call the log has.
+    added: Vec<Added>,
+    /// The system prompt the log had last.
+    system: Option<String>,
     /// Turns that arrived while the model was being called, with their
     /// messages' ids.
     waiting: Vec<(String, Turn)>,
@@ -267,6 +301,8 @@ impl Default for State {
     fn default() -> Self {
         State {
             history: Vec::new(),
+            added: Vec::new(),
+            system: None,
             waiting: Vec::new(),
             busy: false,
             started: false,
@@ -277,31 +313,44 @@ impl Default for State {
 }
 
 /// How a message reads in the transcript: `[bob, bob/4] text`, or for a
-/// thought `[thought, alice/1] text`. A string payload is its text; any
-/// other payload is written as JSON.
-fn label(message: &Message) -> String {
-    let who = if message.is_thought() {
-        "thought"
-    } else {
-        &message.from
+/// thought `[thought, alice/1] text`. A string payload is its text; what a
+/// game's environment tells its players ([`Told`]) is its words, from the
+/// player who spoke them if one did; any other payload is written as JSON.
+pub fn label(message: &Message) -> String {
+    let told = Told::read(&message.payload);
+    let who = match &told {
+        _ if message.is_thought() => "thought".to_owned(),
+        Some(Told {
+            speaker: Some(speaker),
+            discussion,
+            ..
+        }) => match discussion {
+            Some(discussion) => format!("{speaker} in {discussion}"),
+            None => speaker.clone(),
+        },
+        _ => message.from.clone(),
     };
-    let text = match &message.payload {
-        Value::String(text) => text.clone(),
-        other => other.to_string(),
+    let text = match (&message.payload, told) {
+        (Value::String(text), _) => text.clone(),
+        (_, Some(told)) => told.words(),
+        (other, None) => other.to_string(),
     };
     format!("[{who}, {}] {text}", message.id)
 }
 
 /// Sends `request`, trying again after a failure that may pass.
-async fn call_with_retries(chat: &dyn Chat, request: &Request<'_>) -> Result<Reply, ChatError> {
+/// Gives the call as the log is to have it, reply and all.
+async fn call_with_retries(chat: &dyn Chat, request: &Request<'_>) -> Result<ModelCall, ChatError> {
     let mut attempt = 1;
     loop {
+        let began = Instant::now();
         match chat.complete(request).await {
+            Ok(reply) => return Ok(ModelCall::new(request, reply, began.elapsed())),
             Err(ChatError::Transient(_)) if attempt < ATTEMPTS => {
                 tokio::time::sleep(Duration::from_secs(u64::from(attempt))).await;
                 attempt += 1;
             }
-            other => return other,
+            Err(e) => return Err(e),
         }
     }
 }
@@ -339,9 +388,11 @@ impl LlmActor {
         system
     }
 
+    /// The tools on offer now.
     fn specs(&self) -> Vec<ToolSpec> {
         self.tools
             .iter()
+            .filter(|t| t.offered())
             .map(|t| ToolSpec {
                 name: t.name().to_owned(),
                 description: t.description(),
@@ -356,7 +407,7 @@ impl LlmActor {
         &self,
         ctx: &Context<'_>,
         mut request: Request<'_>,
-    ) -> Result<Reply, ChatError> {
+    ) -> Result<ModelCall, ChatError> {
         request.temperature = self
             .temperature
             .filter(|_| !self.state.borrow().temperature_refused);
@@ -383,10 +434,11 @@ impl LlmActor {
         }
     }
 
-    /// Calls the model with the transcript as it stands.
-    async fn ask(&self, ctx: &Context<'_>) -> anyhow::Result<Reply> {
+    /// Calls the model with the transcript as it stands and the tools
+    /// `tools`. The caller logs the call, once it knows what becomes of the
+    /// reply.
+    async fn ask(&self, ctx: &Context<'_>, tools: &[ToolSpec]) -> anyhow::Result<ModelCall> {
         let system = self.system(ctx.name());
-        let tools = self.specs();
         loop {
             let (turns, tool_choice) = {
                 let state = self.state.borrow();
@@ -396,13 +448,21 @@ impl LlmActor {
                 model: &self.model,
                 system: &system,
                 turns: &turns,
-                tools: &tools,
+                tools,
                 tool_choice,
                 temperature: None, // `complete` fills it in
                 max_tokens: self.max_tokens,
             };
             match self.complete(ctx, request).await {
-                Ok(reply) => return Ok(reply),
+                Ok(mut call) => {
+                    let mut state = self.state.borrow_mut();
+                    call.added = std::mem::take(&mut state.added);
+                    if state.system.as_ref() != Some(&system) {
+                        state.system = Some(system.clone());
+                        call.system = Some(system);
+                    }
+                    return Ok(call);
+                }
                 Err(ChatError::ToolChoiceRefused(detail)) => {
                     ctx.log(json!({ "tool_choice": "auto", "refused": detail }));
                     self.state.borrow_mut().tool_choice = ToolChoice::Auto;
@@ -421,11 +481,17 @@ impl LlmActor {
         let mut again = 0;
         loop {
             {
-                let mut state = self.state.borrow_mut();
-                let waiting: Vec<Turn> = state.waiting.drain(..).map(|(_, t)| t).collect();
-                state.history.extend(waiting);
+                let state = &mut *self.state.borrow_mut();
+                for (id, turn) in state.waiting.drain(..) {
+                    state.history.push(turn);
+                    state.added.push(Added::Message(id));
+                }
             }
-            let reply = self.ask(ctx).await?;
+            for tool in &self.tools {
+                tool.asking();
+            }
+            let offered = self.specs();
+            let mut call = self.ask(ctx, &offered).await?;
             let arrived: Vec<String> = self
                 .state
                 .borrow()
@@ -433,26 +499,44 @@ impl LlmActor {
                 .iter()
                 .map(|(id, _)| id.clone())
                 .collect();
-            if !arrived.is_empty() {
-                ctx.log(json!({ "reconsider": { "draft": reply, "arrived": arrived } }));
+            if self.reconsider && !arrived.is_empty() {
+                call.outcome = Outcome::ThrownAway;
+                call.log(ctx);
+                ctx.log(json!({ "reconsider": { "draft": call.reply, "arrived": arrived } }));
                 continue;
             }
-            if reply.tool_calls.is_empty() {
-                ctx.log(json!({ "no_tool_call": reply }));
+            if call.reply.tool_calls.is_empty() {
                 nudges += 1;
-                if nudges > MAX_NUDGES {
-                    return Ok(());
+                let gives_up = nudges > MAX_NUDGES;
+                call.outcome = if gives_up {
+                    Outcome::ThrownAway
+                } else {
+                    Outcome::AskedAgain
+                };
+                call.log(ctx);
+                ctx.log(json!({ "no_tool_call": call.reply }));
+                if gives_up {
+                    if arrived.is_empty() {
+                        return Ok(());
+                    }
+                    // Whatever was said during the call is still heard.
+                    nudges = 0;
+                    continue;
                 }
                 let mut state = self.state.borrow_mut();
                 state.history.push(Turn::Assistant {
-                    content: reply.text,
+                    content: call.reply.text,
                     tool_calls: vec![],
                 });
+                let note = "(Reply by calling one of your tools.)";
                 state.history.push(Turn::User {
-                    content: "(Reply by calling one of your tools.)".into(),
+                    content: note.into(),
                 });
+                state.added.push(Added::Note(note.into()));
                 continue;
             }
+            call.log(ctx);
+            let reply = call.reply;
             nudges = 0;
             self.state.borrow_mut().history.push(Turn::Assistant {
                 content: reply.text.clone(),
@@ -462,6 +546,9 @@ impl LlmActor {
             for call in &reply.tool_calls {
                 ctx.log(json!({ "tool_call": call }));
                 let result = match self.tools.iter().find(|t| t.name() == call.name) {
+                    Some(tool) if !offered.iter().any(|o| o.name == tool.name()) => {
+                        ToolResult::again(format!("{} is not available now.", tool.name()))
+                    }
                     Some(tool) => {
                         let tc = self.tool_context(ctx, tool.name());
                         tool.call(call.arguments.clone(), &tc).await?
@@ -469,10 +556,15 @@ impl LlmActor {
                     None => ToolResult::again(format!("There is no tool called {:?}.", call.name)),
                 };
                 call_again |= result.call_again;
-                self.state.borrow_mut().history.push(Turn::Tool {
+                ctx.log(json!({
+                    "tool_result": { "id": call.id, "content": result.content }
+                }));
+                let mut state = self.state.borrow_mut();
+                state.history.push(Turn::Tool {
                     tool_call_id: call.id.clone(),
                     content: result.content,
                 });
+                state.added.push(Added::ToolResult(call.id.clone()));
             }
             let more_arrived = !self.state.borrow().waiting.is_empty();
             if call_again {

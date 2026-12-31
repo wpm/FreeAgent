@@ -5,7 +5,7 @@ use std::future::Future;
 use std::rc::Rc;
 
 use super::*;
-use crate::{Config, Environment};
+use crate::{Config, Episode, Event};
 
 /// One scripted reply: after `delay`, `reply` (or an error).
 struct Step {
@@ -21,6 +21,8 @@ struct Asked {
     tool_choice: ToolChoice,
     temperature: Option<f64>,
     tools: Vec<String>,
+    /// The request as an endpoint would get it.
+    body: Value,
 }
 
 /// A model that replies from a script, and remembers what it was asked.
@@ -57,6 +59,7 @@ fn call(name: &str, arguments: Value) -> Reply {
             name: name.into(),
             arguments,
         }],
+        received: json!({ "usage": { "completion_tokens": 7 } }),
     }
 }
 
@@ -69,6 +72,7 @@ impl Chat for Scripted {
             tool_choice: request.tool_choice,
             temperature: request.temperature,
             tools: request.tools.iter().map(|t| t.name.clone()).collect(),
+            body: chat::body(request),
         });
         let step = self.steps.borrow_mut().pop_front();
         match step {
@@ -155,6 +159,73 @@ impl Tool for Fussy {
     }
 }
 
+/// A tool that asks the model a question on its own, and gives the answer.
+struct Asker;
+
+#[async_trait(?Send)]
+impl Tool for Asker {
+    fn name(&self) -> &str {
+        "asker"
+    }
+    fn description(&self) -> String {
+        "Ask yourself.".into()
+    }
+    fn parameters(&self) -> Value {
+        json!({ "type": "object" })
+    }
+    async fn call(&self, _: Value, tc: &ToolContext<'_>) -> anyhow::Result<ToolResult> {
+        Ok(ToolResult::again(tc.ask("What is it?").await?))
+    }
+}
+
+/// A door that opens and shuts as `open` and `shut` are heard, and which the
+/// model may walk through while it is open. It says how many times the door
+/// had been moved when the model's call began, and how many by now.
+#[derive(Default)]
+struct Door(RefCell<Moves>);
+
+#[derive(Default)]
+struct Moves {
+    open: bool,
+    now: usize,
+    asked: usize,
+}
+
+#[async_trait(?Send)]
+impl Tool for Door {
+    fn name(&self) -> &str {
+        "door"
+    }
+    fn description(&self) -> String {
+        "Walk through the door.".into()
+    }
+    fn parameters(&self) -> Value {
+        json!({ "type": "object" })
+    }
+    fn instructions(&self) -> Option<String> {
+        self.offered().then(|| "The door is open.".into())
+    }
+    fn offered(&self) -> bool {
+        self.0.borrow().open
+    }
+    fn asking(&self) {
+        let mut moves = self.0.borrow_mut();
+        moves.asked = moves.now;
+    }
+    fn heard(&self, message: &Message, _: &ToolContext<'_>) {
+        let mut moves = self.0.borrow_mut();
+        moves.now += 1;
+        moves.open = message.payload == "open";
+    }
+    async fn call(&self, _: Value, _: &ToolContext<'_>) -> anyhow::Result<ToolResult> {
+        let moves = self.0.borrow();
+        Ok(ToolResult::done(format!(
+            "asked at {}, now {}",
+            moves.asked, moves.now
+        )))
+    }
+}
+
 /// A log the test can read back.
 #[derive(Clone, Default)]
 struct Log(Rc<RefCell<Vec<u8>>>);
@@ -170,6 +241,15 @@ impl std::io::Write for Log {
 }
 
 impl Log {
+    /// Every event.
+    fn events(&self) -> Vec<Event> {
+        std::str::from_utf8(&self.0.borrow())
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect()
+    }
+
     /// The data of every `log` event.
     fn notes(&self) -> Vec<Value> {
         std::str::from_utf8(&self.0.borrow())
@@ -201,8 +281,10 @@ fn run(
     let log = Log::default();
     let kind = Kind::new()
         .tool("alarm", |_| Ok(Box::new(Alarm)))
-        .tool("fussy", |_| Ok(Box::new(Fussy)));
-    let env = Environment::from_config(
+        .tool("fussy", |_| Ok(Box::new(Fussy)))
+        .tool("asker", |_| Ok(Box::new(Asker)))
+        .tool("door", |_| Ok(Box::new(Door::default())));
+    let episode = Episode::from_config(
         &config,
         |spec: &ActorSpec| -> anyhow::Result<Box<dyn Actor>> {
             match spec.kind {
@@ -218,7 +300,7 @@ fn run(
         log.clone(),
     )
     .unwrap();
-    let done = env.start(tokio::time::sleep(Duration::from_secs(3600)));
+    let done = episode.start(tokio::time::sleep(Duration::from_secs(3600)));
     (Run { heard, log }, done)
 }
 
@@ -261,7 +343,7 @@ actors:
     assert_eq!(asked[0].tool_choice, ToolChoice::Required);
     assert_eq!(asked[0].tools, ["say", "wait"]);
     let notes = run.log.notes();
-    assert_eq!(notes[0]["tool_call"]["name"], "say");
+    assert_eq!(notes[1]["tool_call"]["name"], "say");
 }
 
 #[tokio::test(start_paused = true)]
@@ -350,6 +432,123 @@ async fn messages_during_a_call_are_coalesced_and_the_stale_draft_reconsidered()
 }
 
 #[tokio::test(start_paused = true)]
+async fn without_reconsidering_the_reply_stands_and_what_arrived_is_answered_next() {
+    let a = Scripted::default();
+    // The first call takes 10 seconds; b and c speak during it.
+    a.calls(10, "say", json!({ "text": "first" }))
+        .calls(1, "say", json!({ "text": "second" }));
+    let yaml = format!(
+        "actors:
+  a: {{ kind: llm, tools: [say, wait], model: {MODEL}, reconsider: false, thoughts: [go] }}
+  b: {{ kind: ear, thoughts: [{{ at: 3, say: one }}] }}
+  c: {{ kind: ear, thoughts: [{{ at: 6, say: two }}] }}"
+    );
+    let (run, done) = run(&yaml, &BTreeMap::from([("a", a.clone())]));
+    done.await.unwrap();
+
+    let from_a: Vec<Value> = said(&run.heard.borrow())
+        .into_iter()
+        .filter(|(from, _)| from == "a")
+        .map(|(_, p)| p)
+        .collect();
+    assert_eq!(
+        from_a,
+        [
+            json!("first"),
+            json!("first"),
+            json!("second"),
+            json!("second")
+        ]
+    );
+    let asked = a.asked();
+    assert_eq!(asked.len(), 2, "one call for both messages");
+    assert_eq!(
+        &asked[1].turns[2..],
+        &[
+            Turn::Tool {
+                tool_call_id: "call-say".into(),
+                content: "Said.".into()
+            },
+            Turn::User {
+                content: "[b, b/3] one".into()
+            },
+            Turn::User {
+                content: "[c, c/3] two".into()
+            },
+        ]
+    );
+    assert!(
+        !run.log
+            .notes()
+            .iter()
+            .any(|n| n.get("reconsider").is_some())
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn without_reconsidering_what_arrived_as_nudging_ended_is_still_heard() {
+    let a = Scripted::default();
+    for _ in 0..=MAX_NUDGES {
+        a.then(1, Ok(Reply::default()));
+    }
+    let yaml = format!(
+        "actors:
+  a: {{ kind: llm, tools: [wait], model: {MODEL}, reconsider: false, thoughts: [go] }}
+  b: {{ kind: ear, thoughts: [{{ at: 3, say: hello }}] }}"
+    );
+    // The last of the four calls runs from 3s to 4s.
+    let (_, done) = run(&yaml, &BTreeMap::from([("a", a.clone())]));
+    done.await.unwrap();
+    let asked = a.asked();
+    assert_eq!(asked.len(), MAX_NUDGES + 2);
+    assert_eq!(
+        asked.last().unwrap().turns.last().unwrap(),
+        &Turn::User {
+            content: "[b, b/3] hello".into()
+        }
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_tool_is_offered_only_while_it_says_so_and_knows_when_its_call_began() {
+    let a = Scripted::default();
+    a.calls(0, "door", json!({})) // shut
+        .calls(0, "wait", json!({}))
+        .calls(10, "door", json!({})) // open at 5s, shut again at 7s
+        .calls(0, "wait", json!({}));
+    let yaml = format!(
+        "actors:
+  a: {{ kind: llm, tools: [door, wait], model: {MODEL}, reconsider: false, thoughts: [go] }}
+  b: {{ kind: ear, thoughts: [{{ at: 5, say: open }}, {{ at: 7, say: shut }}] }}"
+    );
+    let (_, done) = run(&yaml, &BTreeMap::from([("a", a.clone())]));
+    done.await.unwrap();
+    let asked = a.asked();
+    let offered: Vec<&[String]> = asked.iter().map(|a| a.tools.as_slice()).collect();
+    let shut = ["wait".to_owned()];
+    let open = ["door".to_owned(), "wait".to_owned()];
+    assert_eq!(offered, [&shut[..], &shut, &open, &shut]);
+    let results: Vec<&str> = asked[3]
+        .turns
+        .iter()
+        .filter_map(|turn| match turn {
+            Turn::Tool { content, .. } => Some(content.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        results,
+        [
+            "door is not available now.",
+            "Waiting.",
+            // It was on offer when the call began, so it runs, and can tell
+            // that the door has moved since.
+            "asked at 1, now 2"
+        ]
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_message_heard_as_the_actor_gives_up_on_its_tools_is_not_lost() {
     // Each round takes a second for the model and two for the tool, so the
     // last call before giving up runs from 16s to 18s. b speaks during it.
@@ -383,7 +582,7 @@ async fn a_reply_with_no_tool_call_is_asked_again() {
         1,
         Ok(Reply {
             text: Some("Hmm.".into()),
-            tool_calls: vec![],
+            ..Reply::default()
         }),
     )
     .calls(1, "say", json!({ "text": "ok" }));
@@ -499,6 +698,226 @@ async fn tools_start_add_instructions_and_get_their_own_thoughts() {
         notes.last().unwrap(),
         &json!({ "tool": "alarm", "rang": "ring" })
     );
+}
+
+/// The thoughts in the transcript the model was last shown.
+fn thoughts(a: &Scripted) -> Vec<String> {
+    a.asked()
+        .last()
+        .unwrap()
+        .turns
+        .iter()
+        .filter_map(|turn| match turn {
+            Turn::User { content } => content.strip_prefix("[thought, ").map(str::to_owned),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_thought_comes_back_at_once_or_after_its_delay_and_nobody_else_hears_it() {
+    let a = Scripted::default();
+    a.calls(0, "think", json!({ "text": "bob is lying" }))
+        .calls(
+            0,
+            "think",
+            json!({ "text": "time to speak", "after": 90.5 }),
+        );
+    let yaml = format!(
+        "actors:
+  a: {{ kind: llm, tools: [think, alarm, wait], model: {MODEL}, thoughts: [go] }}
+  b: {{ kind: ear }}"
+    );
+    // The alarm stops the run ten seconds in: only the first is back.
+    let (_, done) = run(&yaml, &BTreeMap::from([("a", a.clone())]));
+    done.await.unwrap();
+    assert_eq!(thoughts(&a), ["a/1] go", "a/2] bob is lying"]);
+
+    let a = Scripted::default();
+    a.calls(0, "think", json!({ "text": "later", "after": 90.5 }));
+    let yaml = yaml.replace("alarm, ", "");
+    let (run, done) = run(&yaml, &BTreeMap::from([("a", a.clone())]));
+    done.await.unwrap();
+    assert_eq!(thoughts(&a), ["a/1] go", "a/2] later"]);
+    assert!(run.heard.borrow().is_empty());
+    let log = String::from_utf8(run.log.0.borrow().clone()).unwrap();
+    assert!(log.contains(r#""delay_ms":90500"#), "{log}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_actor_may_think_as_many_times_in_a_row_as_it_likes() {
+    let a = Scripted::default();
+    for n in 0..200 {
+        a.calls(0, "think", json!({ "text": n.to_string() }));
+    }
+    let yaml = format!(
+        "actors:
+  a: {{ kind: llm, tools: [think, wait], model: {MODEL}, thoughts: [go] }}"
+    );
+    let (_, done) = run(&yaml, &BTreeMap::from([("a", a.clone())]));
+    done.await.unwrap();
+    assert_eq!(a.asked().len(), 201);
+    assert_eq!(thoughts(&a).len(), 201);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_thought_that_makes_no_sense_is_the_models_mistake() {
+    for arguments in [
+        json!({ "text": " " }),
+        json!({}),
+        json!({ "text": "x", "after": -1 }),
+        json!({ "text": "x", "after": "soon" }),
+        json!({ "text": "x", "after": 1e300 }),
+    ] {
+        let a = Scripted::default();
+        a.calls(0, "think", arguments.clone());
+        let yaml = format!(
+            "actors:
+  a: {{ kind: llm, tools: [think, wait], model: {MODEL}, thoughts: [go] }}"
+        );
+        let (_, done) = run(&yaml, &BTreeMap::from([("a", a.clone())]));
+        done.await.unwrap();
+        assert_eq!(thoughts(&a), ["a/1] go"], "{arguments}");
+        let asked = a.asked();
+        assert!(
+            matches!(asked[1].turns.last(), Some(Turn::Tool { content, .. }) if content.starts_with("Nothing was noted")),
+            "{arguments}"
+        );
+    }
+}
+
+/// The JSON of every request `actor`'s model answered, rebuilt from
+/// nothing but the log's events, as [`record`] says.
+fn rebuild(events: &[Event], actor: &str) -> Vec<Value> {
+    let mut messages = BTreeMap::new();
+    let mut results = BTreeMap::new();
+    let mut system = String::new();
+    let mut turns = Vec::new();
+    let mut requests = Vec::new();
+    for event in events {
+        let data = match event {
+            Event::Send { message, .. } => {
+                messages.insert(message.id.clone(), message.clone());
+                continue;
+            }
+            Event::Log { actor: by, data } if by == actor => data,
+            _ => continue,
+        };
+        if let Some(result) = data.get("tool_result") {
+            let text = |key: &str| result[key].as_str().unwrap().to_owned();
+            results.insert(text("id"), text("content"));
+        }
+        let Some(call) = data.get("model_call") else {
+            continue;
+        };
+        let call: ModelCall = serde_json::from_value(call.clone()).unwrap();
+        let mut request = Request {
+            model: &call.model,
+            system: "",
+            turns: &[],
+            tools: &call.tools,
+            tool_choice: call.tool_choice,
+            temperature: call.temperature,
+            max_tokens: call.max_tokens,
+        };
+        if let Some(content) = call.question {
+            let asked = [Turn::User { content }];
+            request.turns = &asked;
+            requests.push(chat::body(&request));
+            continue;
+        }
+        system = call.system.unwrap_or(system);
+        turns.extend(call.added.into_iter().map(|added| match added {
+            Added::Message(id) => Turn::User {
+                content: label(&messages[&id]),
+            },
+            Added::ToolResult(id) => Turn::Tool {
+                content: results[&id].clone(),
+                tool_call_id: id,
+            },
+            Added::Note(content) => Turn::User { content },
+        }));
+        request.system = &system;
+        request.turns = &turns;
+        requests.push(chat::body(&request));
+        if call.outcome != Outcome::ThrownAway {
+            turns.push(Turn::Assistant {
+                content: call.reply.text,
+                tool_calls: call.reply.tool_calls,
+            });
+        }
+    }
+    requests
+}
+
+#[tokio::test(start_paused = true)]
+async fn every_request_can_be_rebuilt_from_the_log_alone() {
+    let a = Scripted::default();
+    a.then(0, Err(ChatError::TemperatureRefused("no".into())))
+        .calls(10, "say", json!({ "text": "a stale draft" })) // b opens the door
+        .calls(1, "door", json!({}))
+        .then(
+            1,
+            Ok(Reply {
+                text: Some("Hmm.".into()),
+                ..Reply::default()
+            }),
+        ) // asked again
+        .calls(1, "nonsense", json!("not an object"))
+        .calls(1, "think", json!({ "text": "again", "after": 5 }));
+    // The door opening adds to the system prompt, and its shutting takes
+    // that away.
+    let yaml = format!(
+        "prompts: {{ nice: Be nice. }}
+actors:
+  a: {{ kind: llm, prompt: [nice], tools: [say, door, think, wait], model: {MODEL}, temperature: 0.5, max_tokens: 9, thoughts: [{{ do: go }}] }}
+  b: {{ kind: ear, thoughts: [{{ at: 5, say: open }}, {{ at: 30, say: {{ not: text }} }}] }}"
+    );
+    let (run, done) = run(&yaml, &BTreeMap::from([("a", a.clone())]));
+    done.await.unwrap();
+
+    // The refused request got no reply, so the log has only its refusal.
+    let sent: Vec<Value> = a.asked()[1..].iter().map(|a| a.body.clone()).collect();
+    assert_eq!(rebuild(&run.log.events(), "a"), sent);
+
+    let calls: Vec<ModelCall> = run
+        .log
+        .notes()
+        .iter()
+        .filter_map(|n| serde_json::from_value(n.get("model_call")?.clone()).ok())
+        .collect();
+    let outcomes: Vec<Outcome> = calls.iter().map(|c| c.outcome).collect();
+    assert_eq!(outcomes[0], Outcome::ThrownAway);
+    assert_eq!(outcomes[1], Outcome::ActedOn);
+    assert!(outcomes.contains(&Outcome::AskedAgain));
+    assert_eq!(calls[0].latency_ms, 10_000);
+    assert_eq!(calls[0].temperature, None);
+    assert_eq!(calls[0].received["usage"]["completion_tokens"], 7);
+    let systems: Vec<bool> = calls.iter().map(|c| c.system.is_some()).collect();
+    // At first, once the door is open, once it is shut, and not after.
+    assert_eq!(systems[..4], [true, true, true, false]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_question_a_tool_asks_is_logged_whole() {
+    let a = Scripted::default();
+    a.calls(0, "asker", json!({}));
+    a.then(
+        2,
+        Ok(Reply {
+            text: Some("A duck.".into()),
+            ..Reply::default()
+        }),
+    );
+    let yaml = format!(
+        "actors:
+  a: {{ kind: llm, tools: [asker, wait], model: {MODEL}, thoughts: [go] }}"
+    );
+    let (run, done) = run(&yaml, &BTreeMap::from([("a", a.clone())]));
+    done.await.unwrap();
+    let sent: Vec<Value> = a.asked().iter().map(|a| a.body.clone()).collect();
+    assert_eq!(sent.len(), 3);
+    assert_eq!(rebuild(&run.log.events(), "a"), sent);
 }
 
 #[test]
