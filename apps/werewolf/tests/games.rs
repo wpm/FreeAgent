@@ -232,6 +232,13 @@ async fn the_village_finds_both_werewolves() {
             json!({ "day": 2 })
         ]
     );
+    assert_eq!(
+        ended.facts("status")[..2],
+        [
+            json!({ "text": "Turn 1 · Night", "ends_in_ms": 60_000 }),
+            json!({ "text": "Turn 1 · Day", "ends_in_ms": 60_000 }),
+        ]
+    );
     let told = &ended.told;
     assert!(told["Alice"][0].starts_with(
         "This is a game of Werewolf. The players are Alice, Bob, Carol, Dave, Eve, Frank and Grace. \

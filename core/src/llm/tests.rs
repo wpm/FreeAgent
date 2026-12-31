@@ -59,6 +59,7 @@ fn call(name: &str, arguments: Value) -> Reply {
             name: name.into(),
             arguments,
         }],
+        blocked: false,
         received: json!({ "usage": { "completion_tokens": 7 } }),
     }
 }
@@ -610,6 +611,103 @@ async fn a_reply_with_no_tool_call_is_asked_again() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn an_empty_reply_is_asked_again_and_never_sent_back() {
+    let a = Scripted::default();
+    a.then(1, Ok(Reply::default()))
+        .calls(1, "say", json!({ "text": "ok" }));
+    let yaml = format!(
+        "actors:
+  a: {{ kind: llm, tools: [say], model: {MODEL}, thoughts: [go] }}
+  b: {{ kind: ear }}"
+    );
+    let (run, done) = run(&yaml, &BTreeMap::from([("a", a.clone())]));
+    done.await.unwrap();
+    assert_eq!(said(&run.heard.borrow()), [("a".into(), json!("ok"))]);
+    let sent: Vec<Value> = a.asked().iter().map(|a| a.body.clone()).collect();
+    let roles: Vec<&Value> = sent[1]["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| &m["role"])
+        .collect();
+    // The thought, then the note asking for a tool call.
+    assert_eq!(roles, ["system", "user", "user"]);
+    assert_eq!(rebuild(&run.log.events(), "a"), sent);
+}
+
+fn blocked() -> Result<Reply, ChatError> {
+    Ok(Reply {
+        blocked: true,
+        ..Reply::default()
+    })
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_blocked_reply_drops_what_it_answered_and_is_asked_once_more() {
+    let a = Scripted::default();
+    a.calls(1, "wait", json!({}))
+        .then(1, blocked()) // to "one", at 5s
+        .calls(1, "say", json!({ "text": "ok" }))
+        .then(1, blocked()) // to "two", at 10s
+        .then(1, blocked()) // and again: it is stuck
+        .calls(1, "say", json!({ "text": "back" })); // to "three", at 20s
+    let yaml = format!(
+        "actors:
+  a: {{ kind: llm, tools: [say, wait], model: {MODEL}, thoughts: [go] }}
+  b: {{ kind: ear, thoughts: [{{ at: 5, say: one }}, {{ at: 10, say: two }}, {{ at: 20, say: three }}] }}"
+    );
+    let (run, done) = run(&yaml, &BTreeMap::from([("a", a.clone())]));
+    done.await.unwrap();
+    assert_eq!(
+        said(&run.heard.borrow()),
+        [("a".into(), json!("ok")), ("a".into(), json!("back"))]
+    );
+
+    // What the model was told in each call, its tools' results aside.
+    let told: Vec<Vec<String>> = a
+        .asked()
+        .iter()
+        .map(|asked| {
+            asked
+                .turns
+                .iter()
+                .filter_map(|turn| match turn {
+                    Turn::User { content } => Some(content.rsplit("] ").next().unwrap().to_owned()),
+                    _ => None,
+                })
+                .collect()
+        })
+        .collect();
+    let told: Vec<Vec<&str>> = told
+        .iter()
+        .map(|call| call.iter().map(String::as_str).collect())
+        .collect();
+    assert_eq!(
+        told,
+        [
+            vec!["go"],
+            vec!["go", "one"],
+            vec!["go", MISSED],
+            vec!["go", MISSED, "two"],
+            vec!["go", MISSED, MISSED],
+            vec!["go", MISSED, MISSED, "three"],
+        ]
+    );
+
+    let notes = run.log.notes();
+    let dropped: Vec<usize> = notes
+        .iter()
+        .filter_map(|n| Some(n.get("blocked")?["dropped"].as_array()?.len()))
+        .collect();
+    assert_eq!(dropped, [1, 1, 0]);
+    // The second of two blocks in a row is not announced.
+    let announced = notes.iter().filter(|n| n.get("announce").is_some());
+    assert_eq!(announced.count(), 2);
+    let sent: Vec<Value> = a.asked().iter().map(|a| a.body.clone()).collect();
+    assert_eq!(rebuild(&run.log.events(), "a"), sent);
+}
+
+#[tokio::test(start_paused = true)]
 async fn an_endpoint_that_refuses_forced_tool_calls_is_asked_without_forcing() {
     let a = Scripted::default();
     a.then(
@@ -840,11 +938,24 @@ fn rebuild(events: &[Event], actor: &str) -> Vec<Value> {
         request.system = &system;
         request.turns = &turns;
         requests.push(chat::body(&request));
-        if call.outcome != Outcome::ThrownAway {
-            turns.push(Turn::Assistant {
+        match call.outcome {
+            Outcome::ActedOn | Outcome::AskedAgain => turns.push(Turn::Assistant {
                 content: call.reply.text,
                 tool_calls: call.reply.tool_calls,
-            });
+            }),
+            Outcome::ThrownAway => {}
+            Outcome::Blocked => {
+                let answered = turns
+                    .iter()
+                    .rposition(|turn| matches!(turn, Turn::Assistant { .. }))
+                    .map_or(0, |last| last + 1);
+                let unanswered = turns.split_off(answered);
+                turns.extend(
+                    unanswered
+                        .into_iter()
+                        .filter(|turn| !matches!(turn, Turn::User { .. })),
+                );
+            }
         }
     }
     requests
@@ -942,12 +1053,7 @@ fn bad_settings_are_errors_that_name_the_actor() {
         ),
     ] {
         let config = Config::from_yaml(yaml).unwrap();
-        let spec = ActorSpec {
-            name: "a",
-            kind: "llm",
-            settings: config.settings("a").unwrap(),
-            config: &config,
-        };
+        let spec = ActorSpec::new("a", &config).unwrap();
         let Err(error) = kind.build_with(&spec, Box::new(Scripted::default())) else {
             panic!("built {yaml}");
         };

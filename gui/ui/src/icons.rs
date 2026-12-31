@@ -30,10 +30,20 @@ pub const SETTINGS: Icon = Icon(
     r#"<path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/>"#,
 );
 
+/// Copy: two sheets.
+pub const COPY: Icon = Icon(
+    r#"<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>"#,
+);
+
+/// Copied: a check mark.
+pub const COPIED: Icon = Icon(r#"<path d="M20 6 9 17l-5-5"/>"#);
+
 /// A toolbar button that shows an icon. Its label names it for assistive
 /// technology, and its tooltip can say more, such as why it is disabled.
 #[component]
 pub fn IconButton(
+    /// The button's id in the page.
+    id: &'static str,
     #[prop(into)] icon: Signal<Icon>,
     #[prop(into)] label: Signal<&'static str>,
     #[prop(into)] tooltip: Signal<&'static str>,
@@ -42,6 +52,7 @@ pub fn IconButton(
 ) -> impl IntoView {
     view! {
         <button
+            id=id
             class="icon"
             title=tooltip
             aria-label=label

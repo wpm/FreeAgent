@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use anyhow::Context as _;
 use serde::{Deserialize, Serialize};
 
-use crate::files::{self, Loaded};
+use crate::defaults;
+use crate::files::{self, Loaded, Source};
 
 /// The app's state between runs of the app.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -37,19 +38,43 @@ impl Saved {
     /// not be restored, for telling the reader. No file is an empty state.
     ///
     /// A configuration without unsaved edits is read again from its own
-    /// file, which may have been changed since; if that fails, the saved
-    /// copy stands. A run whose log cannot be read is dropped.
+    /// file, or the app, either of which may have been changed since; if
+    /// that fails, the saved copy stands. One with edits gets the game's
+    /// rules anew, unless it is a log's, which has those of its run. A run
+    /// whose log cannot be read is dropped.
+    ///
+    /// The reader is told of any trouble only once: a state that cannot be
+    /// read is moved to a file beside it, and one that names a lost log is
+    /// written again without it.
     pub fn restore(path: &Path) -> (Self, Option<String>) {
         let mut saved = match Self::read(path) {
             Ok(saved) => saved,
-            Err(e) => return (Self::default(), Some(format!("{e:#}"))),
+            Err(e) => {
+                let aside = path.with_extension("unreadable.json");
+                let now = match std::fs::rename(path, &aside) {
+                    Ok(()) => format!("It is now in {}.", aside.display()),
+                    Err(e) => format!("It could not be moved out of the way: {e}"),
+                };
+                let trouble =
+                    format!("What the app had open last time could not be restored. {now} ({e:#})");
+                return (Self::default(), Some(trouble));
+            }
         };
-        if let Some(loaded) = &mut saved.configuration
-            && !loaded.edited
-            && let Some(file) = &loaded.path
-            && let Ok(opened) = files::read(file)
-        {
-            *loaded = opened.loaded;
+        if let Some(loaded) = &mut saved.configuration {
+            let based_on = loaded.config.based_on.as_deref();
+            let default = based_on.and_then(|id| defaults::get(id).ok());
+            match (&loaded.source, default) {
+                (Source::File(file), _) if !loaded.edited => {
+                    if let Ok(opened) = files::read(file) {
+                        *loaded = opened.loaded;
+                    }
+                }
+                (Source::Default, Some(default)) if !loaded.edited => loaded.config = default,
+                (Source::Default | Source::File(_), Some(default)) => {
+                    loaded.config.game_rules = default.game_rules;
+                }
+                _ => {}
+            }
         }
         let mut lost = None;
         if let Some(log) = &saved.log
@@ -57,6 +82,8 @@ impl Saved {
         {
             lost = Some(format!("The last run could not be shown: {e:#}"));
             saved.log = None;
+            // If this fails, the reader is only told again next time.
+            let _ = saved.write(path);
         }
         (saved, lost)
     }
@@ -121,7 +148,7 @@ mod tests {
             saved.configuration.unwrap(),
             restored.configuration.unwrap(),
         );
-        assert_eq!((is.file, is.path), (was.file, was.path));
+        assert_eq!(is.source, was.source);
     }
 
     #[test]
@@ -147,6 +174,29 @@ mod tests {
     }
 
     #[test]
+    fn an_edited_default_keeps_its_edits_and_gets_todays_rules() {
+        let (_folder, mut saved, state) = setup();
+        let today = defaults::first().unwrap();
+        let mut loaded = Loaded::default(today.clone());
+        loaded.config.game_rules["rules"] = "Yesterday's.".into();
+        loaded.config.prompts["seer"] = "See.".into();
+        for edited in [true, false] {
+            loaded.edited = edited;
+            saved.configuration = Some(loaded.clone());
+            saved.write(&state).unwrap();
+            let config = Saved::restore(&state).0.configuration.unwrap().config;
+            assert_eq!(config.game_rules, today.game_rules);
+            assert_eq!(config.prompts["seer"] == "See.", edited);
+        }
+        loaded.edited = true;
+        loaded.source = Source::Log("run.jsonl".into());
+        saved.configuration = Some(loaded);
+        saved.write(&state).unwrap();
+        let config = Saved::restore(&state).0.configuration.unwrap().config;
+        assert_eq!(config.game_rules["rules"], "Yesterday's.");
+    }
+
+    #[test]
     fn the_saved_copy_stands_in_for_a_missing_or_broken_file() {
         let (folder, saved, state) = setup();
         saved.write(&state).unwrap();
@@ -166,6 +216,10 @@ mod tests {
         assert_eq!(restored.log, None);
         assert!(lost.unwrap().contains("run.jsonl"));
         assert!(restored.configuration.is_some());
+
+        let (restored, lost) = Saved::restore(&state);
+        assert_eq!(lost, None, "said only once");
+        assert!(restored.configuration.is_some());
     }
 
     #[test]
@@ -174,9 +228,15 @@ mod tests {
         let state = folder.path().join("state.json");
         let (restored, lost) = Saved::restore(&state);
         assert!(restored.configuration.is_none() && lost.is_none());
-        std::fs::write(&state, "{ nope").unwrap();
+        // As an earlier version wrote it.
+        let old = r#"{ "configuration": { "file": "game.yaml" } }"#;
+        std::fs::write(&state, old).unwrap();
         let (restored, lost) = Saved::restore(&state);
         assert!(restored.configuration.is_none() && restored.log.is_none());
         assert!(lost.unwrap().contains("state.json"));
+
+        assert_eq!(Saved::restore(&state).1, None, "said only once");
+        let aside = folder.path().join("state.unreadable.json");
+        assert_eq!(std::fs::read_to_string(aside).unwrap(), old);
     }
 }

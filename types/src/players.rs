@@ -167,6 +167,23 @@ impl Config {
         }
         Ok(config)
     }
+
+    /// Where the settings of the actor called `name` are, to change: its
+    /// own, or if it is one of the players in `deal`, those of its role's
+    /// block, or of all the players if they have no roles. `None` when
+    /// there is no such actor.
+    pub fn settings_mut(&mut self, name: &str, deal: &[Dealt]) -> Option<&mut ActorSettings> {
+        if let Some(actor) = self.actors.get_mut(name) {
+            return Some(&mut actor.settings);
+        }
+        let dealt = deal.iter().find(|dealt| dealt.name == name)?;
+        let players = self.players.as_mut()?;
+        let Some(role) = &dealt.role else {
+            return Some(&mut players.settings);
+        };
+        let blocks = players.roles.get_mut(role)?.as_mut_slice();
+        Some(&mut blocks.get_mut(dealt.block)?.settings)
+    }
 }
 
 /// An actor from all its keys, `kind` and `thoughts` among them.

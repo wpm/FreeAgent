@@ -342,7 +342,7 @@ fn a_role_can_have_its_own_model_and_its_players_their_own_prompts() {
 fn the_prompts_name_nobody() {
     for yaml in [SEVEN, TWO_MODELS] {
         let config = Config::from_yaml(yaml).unwrap();
-        for (prompt, text) in &config.prompts {
+        for (prompt, text) in config.prompts.iter().chain(&config.game_rules) {
             let mut words = text.split(|c: char| !c.is_alphabetic());
             assert_eq!(words.find(|word| NAMES.contains(word)), None, "{prompt}");
         }

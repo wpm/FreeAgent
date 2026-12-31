@@ -85,7 +85,8 @@ pub mod social;
 pub use actor::{Actor, Context, to};
 pub use episode::{ActorSpec, Episode};
 pub use free_agent_types::{
-    ActorConfig, ActorSettings, Block, Blocks, Config, Dealt, Event, Message, PlayersConfig,
+    ActorConfig, ActorSettings, Block, Blocks, BuiltIn, Config, Dealt, Event, Message,
+    PlayersConfig, Status,
 };
 pub use log::LoggedRun;
 pub use players::{Deal, NoRoles, Players, Role};

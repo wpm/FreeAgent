@@ -1,10 +1,13 @@
 //! A run's configuration, in YAML.
 //!
 //! ```yaml
+//! name: Adding up       # what a front end calls it
 //! defaults:             # merged under every actor's own settings
 //!   temperature: 0.8
-//! prompts:              # named text, for kinds that build prompts from parts
+//! game_rules:           # named text that is the game's, not a player's
 //!   rules: You are playing a game.
+//! prompts:              # named text, for kinds that build prompts from parts
+//!   bold: You are bold.
 //! actors:
 //!   asker:
 //!     kind: asker
@@ -15,13 +18,16 @@
 //!     temperature: 0.2  # any other key is a setting for the kind
 //! ```
 //!
+//! A configuration that comes with an app is a [`BuiltIn`], which never
+//! changes. A file made from one says so in `based_on:`, and leaves out the
+//! game's rules, which are always the built-in one's.
+//!
 //! Players can be given by number instead of by name, with a set-up for
 //! each role: see [`PlayersConfig`].
 
-use std::collections::BTreeMap;
 use std::path::Path;
 
-use anyhow::Context as _;
+use anyhow::{Context as _, bail};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -37,17 +43,32 @@ pub type ActorSettings = Map<String, Value>;
 /// share and the named prompts their kinds may use. Unknown top-level
 /// fields are an error, so a misspelled one is caught rather than
 /// ignored; an actor's unknown settings are its kind's to refuse.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
+    /// What to call the configuration, for people to read, such as
+    /// `Werewolf (two models)`. A front end without one shows its file's
+    /// name instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// The id of the [`BuiltIn`] this was made from, if any: the one that
+    /// has its [`game_rules`](Self::game_rules), and to restore it to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub based_on: Option<String>,
     /// Settings every actor shares, merged key by key under its own:
     /// where an actor gives a key itself, its own value wins.
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     pub defaults: ActorSettings,
+    /// Named pieces of text like the [`prompts`](Self::prompts), and used
+    /// in the same way, that are part of the game, such as its rules,
+    /// rather than of how an actor plays it. A front end neither shows
+    /// them nor lets the reader change them.
+    #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
+    pub game_rules: IndexMap<String, String>,
     /// Named pieces of text, such as the parts of a prompt, for kinds that
-    /// refer to them by name.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub prompts: BTreeMap<String, String>,
+    /// refer to them by name, in the file's order.
+    #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
+    pub prompts: IndexMap<String, String>,
     /// Actors given by number, who are named, and dealt any roles, when an
     /// episode is built. See [`with_deal`](Self::with_deal).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -60,7 +81,7 @@ pub struct Config {
 
 /// One actor's configuration: what kind it is, what it starts with, and
 /// its settings.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ActorConfig {
     /// Which kind of actor: a name the program running the actors knows,
     /// such as the Adder app's `asker` and `adder`.
@@ -85,27 +106,100 @@ impl Config {
         Some(merged)
     }
 
-    /// The configuration written in `text`, as YAML.
+    /// The text called `name`, among the prompts or the game's rules.
+    pub fn prompt(&self, name: &str) -> Option<&String> {
+        self.game_rules.get(name).or_else(|| self.prompts.get(name))
+    }
+
+    /// The configuration written in `text`, as YAML. One that is based on a
+    /// built-in configuration needs [`from_yaml_with`](Self::from_yaml_with).
     ///
     /// # Errors
     ///
     /// When `text` is not YAML or not a configuration, such as one with
     /// an unknown field.
     pub fn from_yaml(text: &str) -> anyhow::Result<Self> {
-        Ok(serde_yaml_ng::from_str(text)?)
+        Self::from_yaml_with(text, &[])
     }
 
-    /// The configuration in the YAML file at `path`.
+    /// The configuration written in `text`, as YAML, with the game's rules
+    /// of the one of `built_in` it is based on, if it is.
+    ///
+    /// # Errors
+    ///
+    /// When `text` is not YAML or not a configuration; when it is based on
+    /// none of `built_in`; or when it has game rules, or a prompt called
+    /// what a game rule is, although another configuration gives them.
+    pub fn from_yaml_with(text: &str, built_in: &[BuiltIn]) -> anyhow::Result<Self> {
+        let mut config: Self = serde_yaml_ng::from_str(text)?;
+        if let Some(id) = &config.based_on {
+            let Some(base) = built_in.iter().find(|b| b.id == id) else {
+                bail!("based_on: names {id:?}, which is no configuration that comes with this app");
+            };
+            if !config.game_rules.is_empty() {
+                bail!("game_rules: are those of {id}, and cannot be given here");
+            }
+            config.game_rules = base.config()?.game_rules;
+        }
+        if let Some(name) = config
+            .game_rules
+            .keys()
+            .find(|name| config.prompts.contains_key(*name))
+        {
+            bail!("prompts: has {name:?}, which is one of the game's rules");
+        }
+        Ok(config)
+    }
+
+    /// The configuration in the YAML file at `path`, which may be based on
+    /// one of `built_in`.
     ///
     /// # Errors
     ///
     /// When the file cannot be read or is not a configuration. The error
     /// names the file.
-    pub fn load(path: &Path) -> anyhow::Result<Self> {
+    pub fn load(path: &Path, built_in: &[BuiltIn]) -> anyhow::Result<Self> {
         let text =
             std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-        Self::from_yaml(&text)
+        Self::from_yaml_with(&text, built_in)
             .with_context(|| format!("{} is not a Free Agent configuration", path.display()))
+    }
+
+    /// The configuration as YAML, for a file of its own: without the game's
+    /// rules, if it is based on a configuration that has them.
+    ///
+    /// # Errors
+    ///
+    /// When a setting has no YAML form.
+    pub fn to_yaml(&self) -> anyhow::Result<String> {
+        let mut config = self.clone();
+        if config.based_on.is_some() {
+            config.game_rules.clear();
+        }
+        Ok(serde_yaml_ng::to_string(&config)?)
+    }
+}
+
+/// A configuration that comes with an app, from a file in its source. It
+/// never changes: an edited one is saved as a file of the reader's own.
+#[derive(Clone, Copy, Debug)]
+pub struct BuiltIn {
+    /// What `based_on:` calls it, such as `werewolf/two-models`.
+    pub id: &'static str,
+    /// The file's text.
+    pub yaml: &'static str,
+}
+
+impl BuiltIn {
+    /// The configuration, based on itself.
+    ///
+    /// # Errors
+    ///
+    /// When the file is not a configuration, which its app's tests rule out.
+    pub fn config(&self) -> anyhow::Result<Config> {
+        let mut config = Config::from_yaml(self.yaml).with_context(|| self.id)?;
+        config.based_on = Some(self.id.to_owned());
+        Ok(config)
     }
 }
 
@@ -113,14 +207,17 @@ impl Config {
 mod tests {
     use serde_json::json;
 
-    use super::Config;
+    use super::{BuiltIn, Config};
 
     const YAML: &str = "
+name: A game
 defaults:
   temperature: 0.8
   model: { model: small }
-prompts:
+game_rules:
   rules: Play fair.
+prompts:
+  bold: Be bold.
 actors:
   a: { kind: k, temperature: 0.2, colour: red }
   b: { kind: k, thoughts: [go] }
@@ -138,7 +235,9 @@ actors:
         assert!(!b.contains_key("thoughts") && !b.contains_key("kind"));
         assert_eq!(config.actors["b"].thoughts, [json!("go")]);
         assert!(config.settings("c").is_none());
-        assert_eq!(config.prompts["rules"], "Play fair.");
+        assert_eq!(config.prompt("rules").unwrap(), "Play fair.");
+        assert_eq!(config.prompt("bold").unwrap(), "Be bold.");
+        assert_eq!(config.prompt("shy"), None);
     }
 
     #[test]
@@ -175,11 +274,41 @@ actors:
         );
     }
 
+    const GAME: &[BuiltIn] = &[BuiltIn {
+        id: "game",
+        yaml: YAML,
+    }];
+
+    #[test]
+    fn a_file_made_from_a_built_in_configuration_leaves_the_rules_to_it() {
+        let mut config = GAME[0].config().unwrap();
+        config.prompts["bold"] = "Be bolder.".into();
+        let yaml = config.to_yaml().unwrap();
+        assert!(yaml.contains("based_on: game") && !yaml.contains("Play fair"));
+        assert_eq!(Config::from_yaml_with(&yaml, GAME).unwrap(), config);
+        // One based on none is written whole.
+        let whole = Config::from_yaml(YAML).unwrap();
+        assert!(whole.to_yaml().unwrap().contains("Play fair"));
+    }
+
+    #[test]
+    fn a_file_cannot_change_the_rules_of_what_it_is_based_on() {
+        let refused = |yaml: &str| {
+            let error = Config::from_yaml_with(yaml, GAME).unwrap_err();
+            error.to_string()
+        };
+        let rules = "based_on: game\ngame_rules: { rules: Cheat. }\nactors: {}";
+        assert!(refused(rules).contains("game_rules"));
+        let prompt = "based_on: game\nprompts: { rules: Cheat. }\nactors: {}";
+        assert!(refused(prompt).contains("rules"));
+        assert!(refused("based_on: chess\nactors: {}").contains("chess"));
+    }
+
     #[test]
     fn writes_back_what_it_read() {
         let config = Config::from_yaml(YAML).unwrap();
         let again = Config::from_yaml(&serde_yaml_ng::to_string(&config).unwrap()).unwrap();
-        assert_eq!(again.settings("a"), config.settings("a"));
-        assert_eq!(again.actors["b"].thoughts, config.actors["b"].thoughts);
+        assert_eq!(again, config);
+        assert_eq!(again.name.as_deref(), Some("A game"));
     }
 }

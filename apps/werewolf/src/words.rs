@@ -54,6 +54,12 @@ pub(crate) fn role(role: Role, pack: &[String]) -> String {
     }
 }
 
+/// Where the game is, for whoever watches it: `turn` is a night with the
+/// day after it, and `phase` which of them it is.
+pub(crate) fn status(turn: u32, phase: &str) -> String {
+    format!("Turn {turn} · {phase}")
+}
+
 /// Nightfall.
 pub(crate) fn night(round: u32, limit: Option<Duration>) -> String {
     format!("Night {round} falls.{}", within("The night", limit))

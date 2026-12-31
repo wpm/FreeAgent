@@ -78,7 +78,7 @@ async fn main() -> anyhow::Result<()> {
 }
 
 async fn play(config: &std::path::Path, log: &std::path::Path) -> anyhow::Result<()> {
-    let config = Config::load(config)?;
+    let config = Config::load(config, free_agent_twenty_questions::DEFAULTS)?;
     let out: Box<dyn Write> = if log.as_os_str() == "-" {
         Box::new(std::io::stdout())
     } else {
