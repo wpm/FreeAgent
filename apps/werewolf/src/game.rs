@@ -31,7 +31,7 @@
 //!     kind: werewolf
 //!     thoughts: [start]   # needed: it begins the game
 //!     night: 2m           # optional: the most a night may take
-//!     day: 8m             # optional: the most a day may take
+//!     day: 3m             # optional: the most a day may take
 //!     settle: 20s         # how long a decision must stand
 //!     seed: 1             # optional: breaks ties the same way each time
 //! ```

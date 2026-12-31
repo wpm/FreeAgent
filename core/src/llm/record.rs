@@ -7,7 +7,9 @@
 //!
 //! - The transcript is every [`Added`] of the actor's calls so far, in
 //!   order, with the reply of each call but this one after its own, where
-//!   the call's [`Outcome`] says it was kept. A message's id is that of a
+//!   the call's [`Outcome`] says it was kept. After a call whose outcome is
+//!   [`Outcome::Blocked`], the messages and notes added since the last reply
+//!   kept are gone from it; tool results stay. A message's id is that of a
 //!   `send` event, and reads as [`label`](super::label) writes it. A tool
 //!   result's id is that of the last `{"tool_result": …}` before the call
 //!   with that id.
@@ -108,4 +110,8 @@ pub enum Outcome {
     /// It was thrown away, and is not in the transcript: messages had
     /// arrived, or the actor gave up asking for a tool call.
     ThrownAway,
+    /// The endpoint's content filter stopped it. It is not in the
+    /// transcript, and neither, from then on, are the messages and notes
+    /// added since the last reply that is.
+    Blocked,
 }

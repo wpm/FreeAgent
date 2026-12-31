@@ -102,6 +102,10 @@ pub struct Reply {
     /// The tools it called, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tool_calls: Vec<ToolCall>,
+    /// Whether the endpoint's content filter stopped it, before the model
+    /// wrote anything or partway through.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub blocked: bool,
     /// The endpoint's whole answer, as it was received, for the log: it may
     /// report more than is read here, such as token counts. `null` when
     /// there is none.
@@ -287,6 +291,9 @@ pub(crate) fn reply(answer: Value) -> anyhow::Result<Reply> {
     Ok(Reply {
         text,
         tool_calls,
+        blocked: answer
+            .pointer("/choices/0/finish_reason")
+            .is_some_and(|reason| reason == "content_filter"),
         received: answer,
     })
 }
@@ -397,6 +404,20 @@ mod tests {
         assert_eq!(body["tool_choice"], "required");
         assert_eq!(body["tools"][0]["function"]["name"], "say");
         assert!(body.get("temperature").is_none());
+    }
+
+    #[test]
+    fn a_reply_the_content_filter_stopped_is_told_from_an_empty_one() {
+        // What Anthropic answers when it blocks a reply.
+        let answer = |reason: &str| {
+            json!({ "choices": [{
+                "finish_reason": reason,
+                "index": 0,
+                "message": { "role": "assistant", "content": "" },
+            }]})
+        };
+        assert!(reply(answer("content_filter")).unwrap().blocked);
+        assert!(!reply(answer("stop")).unwrap().blocked);
     }
 
     #[test]

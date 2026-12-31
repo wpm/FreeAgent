@@ -115,5 +115,5 @@ actors:
     kind: werewolf
     thoughts: [start]
     night: 2m      # the most a night may take
-    day: 8m        # the most a day may take
+    day: 3m        # the most a day may take
     settle: 20s    # how long a majority must stand

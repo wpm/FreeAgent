@@ -59,6 +59,14 @@
 //! for the rest of the run and logs that it has. A reply with no tool call
 //! is logged, and the model is asked again, up to [`MAX_NUDGES`] times.
 //!
+//! An endpoint's content filter may stop a reply, and goes on refusing for as
+//! long as what it declined is in the transcript. So the messages the model
+//! had yet to answer are dropped from its transcript, with a note in their
+//! place that it missed something, and it is asked once more. If that is
+//! blocked too, the actor waits for its next message. Every block is logged
+//! as `{"blocked": {"dropped": [ids]}}`, the first since the last reply that
+//! got through with an `announce`.
+//!
 //! Some models refuse a temperature. When an endpoint refuses the actor's,
 //! the actor leaves it out for the rest of the run, so the model uses its
 //! own, and logs an `announce` that says so. The configuration in the log
@@ -96,6 +104,10 @@ pub const DEFAULT_MAX_TOKENS: u32 = 1024;
 /// How many times in a row the model is asked again for a reply with no
 /// tool call, before the actor gives up until the next message.
 pub const MAX_NUDGES: usize = 3;
+
+/// What the model is told in place of messages dropped because its reply to
+/// them was blocked.
+const MISSED: &str = "(You missed some of what happened.)";
 
 /// How many times in a row tools may ask for another call before the actor
 /// waits for the next message instead.
@@ -279,6 +291,10 @@ struct State {
     history: Vec<Turn>,
     /// What was added to it since the last call the log has.
     added: Vec<Added>,
+    /// The ids of the messages in it that came after its last reply.
+    unanswered: Vec<String>,
+    /// Whether the endpoint's content filter stopped the last reply.
+    blocked: bool,
     /// The system prompt the log had last.
     system: Option<String>,
     /// Turns that arrived while the model was being called, with their
@@ -296,11 +312,24 @@ struct State {
     temperature_refused: bool,
 }
 
+impl State {
+    /// Adds a reply of the model to the transcript.
+    fn answer(&mut self, content: Option<String>, tool_calls: Vec<ToolCall>) {
+        self.unanswered.clear();
+        self.history.push(Turn::Assistant {
+            content,
+            tool_calls,
+        });
+    }
+}
+
 impl Default for State {
     fn default() -> Self {
         State {
             history: Vec::new(),
             added: Vec::new(),
+            unanswered: Vec::new(),
+            blocked: false,
             system: None,
             waiting: Vec::new(),
             busy: false,
@@ -473,6 +502,41 @@ impl LlmActor {
         }
     }
 
+    /// Drops from the transcript what the model had yet to answer when its
+    /// reply was blocked, and logs that. Tool results stay, as endpoints
+    /// refuse a tool call without one. Gives whether any message was
+    /// dropped, so that there is something else to ask.
+    fn drop_unanswered(&self, ctx: &Context<'_>) -> bool {
+        let state = &mut *self.state.borrow_mut();
+        let dropped = std::mem::take(&mut state.unanswered);
+        let answered = state
+            .history
+            .iter()
+            .rposition(|turn| matches!(turn, Turn::Assistant { .. }))
+            .map_or(0, |last| last + 1);
+        let mut unanswered = state.history.split_off(answered);
+        let all = unanswered.len();
+        unanswered.retain(|turn| !matches!(turn, Turn::User { .. }));
+        let missed = unanswered.len() < all;
+        state.history.append(&mut unanswered);
+        if missed {
+            state.history.push(Turn::User {
+                content: MISSED.into(),
+            });
+            state.added.push(Added::Note(MISSED.into()));
+        }
+        let mut entry = json!({ "blocked": { "dropped": dropped } });
+        if !std::mem::replace(&mut state.blocked, true) {
+            entry["announce"] = json!(format!(
+                "{}'s reply was blocked by the content filter for {}.",
+                ctx.name(),
+                self.model
+            ));
+        }
+        ctx.log(entry);
+        !dropped.is_empty()
+    }
+
     /// Calls the model, and acts on what it says, until nothing more is
     /// waiting to be considered.
     async fn think(&self, ctx: &Context<'_>) -> anyhow::Result<()> {
@@ -483,6 +547,7 @@ impl LlmActor {
                 let state = &mut *self.state.borrow_mut();
                 for (id, turn) in state.waiting.drain(..) {
                     state.history.push(turn);
+                    state.unanswered.push(id.clone());
                     state.added.push(Added::Message(id));
                 }
             }
@@ -498,6 +563,15 @@ impl LlmActor {
                 .iter()
                 .map(|(id, _)| id.clone())
                 .collect();
+            if call.reply.blocked {
+                call.outcome = Outcome::Blocked;
+                call.log(ctx);
+                if self.drop_unanswered(ctx) || !arrived.is_empty() {
+                    continue;
+                }
+                return Ok(());
+            }
+            self.state.borrow_mut().blocked = false;
             if self.reconsider && !arrived.is_empty() {
                 call.outcome = Outcome::ThrownAway;
                 call.log(ctx);
@@ -523,10 +597,7 @@ impl LlmActor {
                     continue;
                 }
                 let mut state = self.state.borrow_mut();
-                state.history.push(Turn::Assistant {
-                    content: call.reply.text,
-                    tool_calls: vec![],
-                });
+                state.answer(call.reply.text, vec![]);
                 let note = "(Reply by calling one of your tools.)";
                 state.history.push(Turn::User {
                     content: note.into(),
@@ -537,10 +608,9 @@ impl LlmActor {
             call.log(ctx);
             let reply = call.reply;
             nudges = 0;
-            self.state.borrow_mut().history.push(Turn::Assistant {
-                content: reply.text.clone(),
-                tool_calls: reply.tool_calls.clone(),
-            });
+            self.state
+                .borrow_mut()
+                .answer(reply.text.clone(), reply.tool_calls.clone());
             let mut call_again = false;
             for call in &reply.tool_calls {
                 ctx.log(json!({ "tool_call": call }));
