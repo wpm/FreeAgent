@@ -40,11 +40,25 @@ impl Saved {
     /// A configuration without unsaved edits is read again from its own
     /// file, or the app, either of which may have been changed since; if
     /// that fails, the saved copy stands. One with edits gets the game's
-    /// rules anew, unless it is a log's, which has those of its run. A run whose log cannot be read is dropped.
+    /// rules anew, unless it is a log's, which has those of its run. A run
+    /// whose log cannot be read is dropped.
+    ///
+    /// The reader is told of any trouble only once: a state that cannot be
+    /// read is moved to a file beside it, and one that names a lost log is
+    /// written again without it.
     pub fn restore(path: &Path) -> (Self, Option<String>) {
         let mut saved = match Self::read(path) {
             Ok(saved) => saved,
-            Err(e) => return (Self::default(), Some(format!("{e:#}"))),
+            Err(e) => {
+                let aside = path.with_extension("unreadable.json");
+                let now = match std::fs::rename(path, &aside) {
+                    Ok(()) => format!("It is now in {}.", aside.display()),
+                    Err(e) => format!("It could not be moved out of the way: {e}"),
+                };
+                let trouble =
+                    format!("What the app had open last time could not be restored. {now} ({e:#})");
+                return (Self::default(), Some(trouble));
+            }
         };
         if let Some(loaded) = &mut saved.configuration {
             let based_on = loaded.config.based_on.as_deref();
@@ -68,6 +82,8 @@ impl Saved {
         {
             lost = Some(format!("The last run could not be shown: {e:#}"));
             saved.log = None;
+            // If this fails, the reader is only told again next time.
+            let _ = saved.write(path);
         }
         (saved, lost)
     }
@@ -200,6 +216,10 @@ mod tests {
         assert_eq!(restored.log, None);
         assert!(lost.unwrap().contains("run.jsonl"));
         assert!(restored.configuration.is_some());
+
+        let (restored, lost) = Saved::restore(&state);
+        assert_eq!(lost, None, "said only once");
+        assert!(restored.configuration.is_some());
     }
 
     #[test]
@@ -208,9 +228,15 @@ mod tests {
         let state = folder.path().join("state.json");
         let (restored, lost) = Saved::restore(&state);
         assert!(restored.configuration.is_none() && lost.is_none());
-        std::fs::write(&state, "{ nope").unwrap();
+        // As an earlier version wrote it.
+        let old = r#"{ "configuration": { "file": "game.yaml" } }"#;
+        std::fs::write(&state, old).unwrap();
         let (restored, lost) = Saved::restore(&state);
         assert!(restored.configuration.is_none() && restored.log.is_none());
         assert!(lost.unwrap().contains("state.json"));
+
+        assert_eq!(Saved::restore(&state).1, None, "said only once");
+        let aside = folder.path().join("state.unreadable.json");
+        assert_eq!(std::fs::read_to_string(aside).unwrap(), old);
     }
 }
