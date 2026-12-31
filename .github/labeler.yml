@@ -1,0 +1,14 @@
+# The product each pull request changes, for actions/labeler
+# (.github/workflows/label.yml). The release notes GitHub generates group
+# pull requests by these labels (.github/release.yml).
+free-agent:
+  - changed-files:
+      - any-glob-to-any-file:
+          - core/**
+          - types/**
+          - apps/**
+          - gui/**
+
+model-discovery:
+  - changed-files:
+      - any-glob-to-any-file: model-discovery/**

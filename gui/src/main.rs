@@ -9,7 +9,8 @@
 //! stopped.
 //!
 //! The configuration and the run on screen come back when the app is opened
-//! again (see [`saved`]). Quitting stops a running episode first.
+//! again (see [`saved`]). Quitting stops a running episode first. A released
+//! app looks for a newer one when it starts (see [`update`]).
 //!
 //! Start it with the path of a configuration, or of a run's log, to have
 //! that one loaded at once:
@@ -24,6 +25,7 @@ mod kinds;
 mod models;
 mod runner;
 mod saved;
+mod update;
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -512,6 +514,7 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .menu(menu)
         .on_menu_event(|app, event| {
             for id in [LOAD, SAVE, SAVE_AS, RUN, SETTINGS] {
@@ -533,6 +536,7 @@ fn main() {
             }
             app.manage(state);
             update_menu(app.handle());
+            update::check(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -548,17 +552,14 @@ fn main() {
             models::endpoints,
             models::models,
             models::default_model,
-            models::set_default_model
+            models::set_default_model,
+            models::save_key
         ])
         .build(tauri::generate_context!())
         .expect("error while starting Free Agent")
         .run(|app, event| {
             if let RunEvent::Exit = event {
-                // Taken first: the episode's own end needs the lock.
-                let running = app.state::<AppState>().running.lock().unwrap().take();
-                if let Some(running) = running {
-                    running.finish(PATIENCE);
-                }
+                update::stop_run(app);
             }
         });
 }

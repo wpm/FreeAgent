@@ -1,9 +1,16 @@
 name: CI
 
+# The run on main fills the build cache that a new pull request starts
+# from: a cache saved by one pull request is invisible to the others.
 on:
   pull_request:
   push:
     branches: [main]
+
+# A newer push to a pull request makes the run in progress pointless.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -13,11 +20,10 @@ env:
 
 jobs:
   check:
-    # main's ruleset requires a check named "Required".
-    name: Required
+    name: Lint, test and docs
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -40,4 +46,75 @@ jobs:
       - run: cargo doc --workspace --no-deps
         env:
           RUSTDOCFLAGS: -D warnings
+      # Each crate that goes to crates.io packages, and builds from its
+      # package alone.
+      - run: cargo package -p model-discovery -p free-agent-types -p free-agent
       - run: cargo run -p free-agent-adder -- run apps/adder/adder.yaml
+
+  # The desktop app as a release has it, with the front end Trunk builds
+  # inside it, on each platform a release is for.
+  desktop:
+    name: Desktop (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux, os: ubuntu-latest }
+          - { name: Linux arm64, os: ubuntu-24.04-arm }
+          - { name: macOS, os: macos-latest }
+          - { name: Windows, os: windows-latest }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      # Pinned, so that a new Trunk cannot break the build by itself. The
+      # README names the same version.
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: trunk@0.22.3
+      # macOS and Windows ship their webviews.
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev libxdo-dev
+      - run: trunk build
+        working-directory: gui/ui
+      # custom-protocol is what makes the app load the built front end
+      # rather than Trunk's development server.
+      - run: cargo clippy -p free-agent-gui --all-targets --features tauri/custom-protocol -- -D warnings
+      - run: cargo test -p free-agent-gui --features tauri/custom-protocol
+
+  # The workflows and the shell scripts, which a build does not exercise.
+  workflows:
+    name: Workflows
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # actionlint's own installer, pinned. The runner has shellcheck, which
+      # actionlint runs on each script step.
+      - run: |
+          bash <(curl -sSfL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.12/scripts/download-actionlint.bash) 1.7.12
+          ./actionlint
+      - run: git ls-files -z '*.sh' | xargs -0 shellcheck
+      - run: .github/scripts/release-scripts-test.sh
+
+  # The one check main's ruleset requires: it passes only if every job it
+  # needs did, so jobs can come and go without the ruleset changing.
+  required:
+    name: Required
+    needs: [check, desktop, workflows]
+    # Without always() a failure above would skip this job, and a ruleset
+    # counts a skipped check as passing.
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check that every job succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq 'map_values(.result)' <<< "$NEEDS"
+          jq --exit-status 'all(.result == "success")' <<< "$NEEDS"

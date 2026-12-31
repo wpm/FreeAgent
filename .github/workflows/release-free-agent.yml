@@ -1,0 +1,243 @@
+name: Release Free Agent
+
+# Builds the desktop app for a release published in the Releases page with
+# a free-agent-v<version> tag, and uploads it to that release: a .dmg for
+# macOS (one build for Apple silicon and Intel), a setup .exe for Windows,
+# and a .deb, an .rpm and an .AppImage for Linux on x86_64 and on arm64.
+# Each is uploaded twice, under a name with the version and under a stable
+# one, which the website links to. publish-crates.yml publishes the same
+# release's crates.
+#
+# Each release also carries a signed update bundle for each platform and a
+# latest.json naming them, where the installed app looks for updates. They
+# are signed with the minisign key in the TAURI_SIGNING_PRIVATE_KEY and
+# TAURI_SIGNING_PRIVATE_KEY_PASSWORD secrets, which are required: the build
+# fails without them.
+#
+# The macOS build is signed and notarized when the repository has the
+# secrets for it (see .github/scripts/apple-credentials.sh for their
+# names) and is an unsigned build otherwise, which the release notes say.
+#
+# Run by hand, or by a pull request that changes it or its scripts, it is
+# a trial: it builds everything as a prerelease, 0.0.1-rc.1, keeps it as
+# workflow artifacts, and touches no release.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/release-free-agent.yml
+      - .github/scripts/**
+      - gui/*.conf.json
+
+permissions:
+  contents: write # the release's notes and assets
+
+concurrency:
+  group: release-free-agent-${{ github.event.release.tag_name || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  RELEASE: ${{ github.event_name == 'release' }}
+  TAG: ${{ github.event.release.tag_name || 'free-agent-v0.0.1-rc.1' }}
+
+jobs:
+  notes:
+    name: Release notes
+    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'free-agent-v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # The tag says the version, or nothing is built.
+      - id: version
+        run: .github/scripts/stamp-version.sh "$TAG"
+      # How the macOS build will be signed, from the script that decides
+      # it there, so that the notes and the build agree.
+      - id: apple
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY_PATH: ${{ secrets.APPLE_API_KEY_PATH }}
+        run: .github/scripts/apple-credentials.sh
+      # A rerun finds the installation table there and replaces it.
+      - if: env.RELEASE == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+          MACOS_SIGNED: ${{ steps.apple.outputs.signed }}
+          MACOS_NOTARIZED: ${{ steps.apple.outputs.notarized }}
+        run: |
+          gh release view "$TAG" --json body --jq .body | .github/scripts/release-body.sh "$VERSION" > notes.md
+          gh release edit "$TAG" --notes-file notes.md
+
+  # The front end is the same on every platform, so it is built once, and
+  # where Trunk's tools run: they need a newer glibc than the Ubuntu that
+  # the arm64 installers are built on.
+  frontend:
+    name: Build the front end
+    needs: notes
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release
+      # The version ci.yml builds with.
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: trunk@0.22.3
+      - run: .github/scripts/stamp-version.sh "$TAG"
+      - run: trunk build --release
+        working-directory: gui/ui
+      - uses: actions/upload-artifact@v7
+        with:
+          name: frontend
+          path: gui/ui/dist
+
+  build:
+    name: Build for ${{ matrix.name }}
+    needs: frontend
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # One universal binary, so there is one macOS download and nobody
+          # has to know which Mac they have.
+          - name: macOS
+            os: macos-latest
+            targets: aarch64-apple-darwin,x86_64-apple-darwin
+            args: --target universal-apple-darwin --bundles app,dmg
+          # The oldest Ubuntu GitHub runs: what is built there runs with
+          # its glibc and webkit, and anything newer.
+          - name: Linux x86_64
+            os: ubuntu-22.04
+            args: --bundles deb,rpm,appimage
+          - name: Linux arm64
+            os: ubuntu-22.04-arm
+            args: --bundles deb,rpm,appimage
+          # No .msi: its versions cannot be prereleases, and the setup.exe
+          # does as much.
+          - name: Windows
+            os: windows-latest
+            args: --bundles nsis
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.targets }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release
+      - uses: actions/download-artifact@v8
+        with:
+          name: frontend
+          path: gui/ui/dist
+      # What Tauri needs, as in ci.yml, plus what the AppImage bundler uses
+      # and a screen to start the app on.
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev libxdo-dev patchelf xdg-utils xvfb
+      # tauri-action installs Tauri's CLI with npm.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Apple credentials, when set
+        id: apple
+        if: runner.os == 'macOS'
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY_PATH: ${{ secrets.APPLE_API_KEY_PATH }}
+        run: .github/scripts/apple-credentials.sh
+      - name: The release's version
+        id: version
+        shell: bash
+        run: .github/scripts/stamp-version.sh "$TAG"
+      # Runs `tauri build`, then uploads the bundles to the release, or
+      # keeps a trial's as workflow artifacts. release.conf.json has the
+      # update bundles made, which need the signing key, and leaves out the
+      # front end, which is built already.
+      - id: tauri
+        uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          projectPath: gui
+          releaseId: ${{ github.event.release.id }}
+          uploadWorkflowArtifacts: ${{ github.event_name != 'release' }}
+          uploadUpdaterJson: ${{ github.event_name == 'release' }}
+          args: ${{ matrix.args }} --config release.conf.json
+      - name: The macOS app is signed, has the version and starts
+        if: runner.os == 'macOS'
+        env:
+          ARTIFACTS: ${{ steps.tauri.outputs.artifactPaths }}
+          VERSION: ${{ steps.version.outputs.version }}
+          SIGNED: ${{ steps.apple.outputs.signed }}
+          NOTARIZED: ${{ steps.apple.outputs.notarized }}
+        run: |
+          app=$(jq -r '.[] | select(endswith(".app"))' <<< "$ARTIFACTS")
+          if [ "$SIGNED" = true ]; then codesign --verify --deep --strict --verbose=2 "$app"; fi
+          if [ "$NOTARIZED" = true ]; then spctl --assess --type execute --verbose "$app"; fi
+          test "$(defaults read "$app/Contents/Info" CFBundleShortVersionString)" = "$VERSION"
+          .github/scripts/starts.sh "$app/Contents/MacOS/free-agent-gui"
+      - name: The Linux packages install, and the app starts
+        if: runner.os == 'Linux'
+        env:
+          ARTIFACTS: ${{ steps.tauri.outputs.artifactPaths }}
+        run: |
+          deb=$(jq -r '.[] | select(endswith(".deb"))' <<< "$ARTIFACTS")
+          rpm=$(jq -r '.[] | select(endswith(".rpm"))' <<< "$ARTIFACTS")
+          image=$(jq -r '.[] | select(endswith(".AppImage"))' <<< "$ARTIFACTS")
+          sudo apt-get install -y "$deb"
+          Xvfb :99 -screen 0 1280x800x24 &
+          timeout 30 sh -c 'until [ -S /tmp/.X11-unix/X99 ]; do sleep 0.2; done'
+          export DISPLAY=:99
+          .github/scripts/starts.sh /usr/bin/free-agent-gui
+          chmod +x "$image"
+          APPIMAGE_EXTRACT_AND_RUN=1 .github/scripts/starts.sh "$image"
+          docker run --rm -v "$(dirname "$rpm"):/packages:ro" -e RPM="/packages/$(basename "$rpm")" fedora:latest \
+            sh -c 'dnf install -y -q "$RPM" && ! ldd /usr/bin/free-agent-gui | grep "not found"'
+      - name: The Windows installer installs, and the app starts
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          ARTIFACTS: ${{ steps.tauri.outputs.artifactPaths }}
+        run: |
+          $setup = $env:ARTIFACTS | ConvertFrom-Json | Where-Object { $_ -like '*-setup.exe' }
+          Start-Process -Wait $setup /S
+          $app = Start-Process -PassThru "$env:LOCALAPPDATA\Free Agent\free-agent-gui.exe"
+          Start-Sleep 10
+          if ($app.HasExited) { throw "the app ended with status $($app.ExitCode)" }
+          Stop-Process $app
+      # The same installers again under the names the website links to.
+      - name: Stable names
+        shell: bash
+        env:
+          ARTIFACTS: ${{ steps.tauri.outputs.artifactPaths }}
+        run: .github/scripts/stable-names.sh stable <<< "$ARTIFACTS"
+      - if: env.RELEASE == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" stable/* --clobber

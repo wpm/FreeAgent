@@ -1,0 +1,67 @@
+name: Publish to crates.io
+
+# Publishes the library crates of a release published in the Releases page:
+# free-agent-types and free-agent for a free-agent-v<version> tag, and
+# model-discovery for a model-discovery-v<version> tag. A prerelease
+# version is published as a crates.io prerelease.
+#
+# The token comes from crates.io's trusted publishing, which trusts this
+# workflow file by name and the release environment; no secret is stored
+# here. A new crate's first version has to be published by hand, and the
+# trust set up in the crate's settings after that.
+on:
+  release:
+    types: [published]
+
+permissions: {}
+
+jobs:
+  publish:
+    name: cargo publish
+    if: startsWith(github.event.release.tag_name, 'free-agent-v') || startsWith(github.event.release.tag_name, 'model-discovery-v')
+    runs-on: ubuntu-latest
+    environment: release
+    # The OIDC token that crates.io exchanges for a publish token.
+    # Checking out a public repository needs nothing more.
+    permissions:
+      id-token: write
+    env:
+      TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - id: version
+        run: .github/scripts/stamp-version.sh "$TAG"
+      # In the order they depend on one another. A version crates.io
+      # already has is left out, so a re-run passes.
+      - name: What is not on crates.io yet
+        id: look
+        env:
+          PRODUCT: ${{ steps.version.outputs.product }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          crates=("$PRODUCT")
+          if [ "$PRODUCT" = free-agent ]; then crates=(free-agent-types free-agent); fi
+          missing=()
+          for crate in "${crates[@]}"; do
+            status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+              --user-agent "wpm/FreeAgent release workflow" \
+              "https://crates.io/api/v1/crates/$crate/$VERSION")
+            case $status in
+              200) echo "$crate $VERSION is already on crates.io" ;;
+              404) missing+=("$crate") ;;
+              *) echo "crates.io answered $status for $crate $VERSION" >&2; exit 1 ;;
+            esac
+          done
+          echo "crates=${missing[*]}" >> "$GITHUB_OUTPUT"
+      - uses: rust-lang/crates-io-auth-action@v1
+        if: steps.look.outputs.crates != ''
+        id: auth
+      # The stamped manifests and lock file are the only changes in the
+      # tree. cargo waits for each crate to be available before the next.
+      - if: steps.look.outputs.crates != ''
+        env:
+          CRATES: ${{ steps.look.outputs.crates }}
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        run: |
+          for crate in $CRATES; do cargo publish -p "$crate" --allow-dirty; done

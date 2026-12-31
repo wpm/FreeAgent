@@ -110,10 +110,13 @@ pub fn ModelPicker(
     /// Whether a model must be chosen once one is.
     #[prop(optional)]
     required: bool,
+    /// Where to keep the endpoint shown, which may be chosen before a
+    /// model is, for another part of the window to see.
+    #[prop(optional)]
+    endpoint: RwSignal<Option<Endpoint>>,
 ) -> impl IntoView {
     let catalog = expect_context::<Catalog>();
-    // The endpoint shown, which may be chosen before a model is.
-    let endpoint = RwSignal::new(value.get_untracked().map(|spec| spec.endpoint));
+    endpoint.set(value.get_untracked().map(|spec| spec.endpoint));
     Effect::new(move || {
         if let Some(spec) = value.get() {
             endpoint.set(Some(spec.endpoint));
@@ -255,5 +258,76 @@ pub fn ModelPicker(
             </Show>
             {move || status().map(|s| view! { <small>{s}</small> })}
         </span>
+    }
+}
+
+/// Takes an API key for `endpoint`, if it needs one, and puts it in the
+/// keychain at once. The key is never read back, so whether there is one
+/// already is not said: reading it can make macOS ask for a password.
+#[component]
+pub fn KeyField(
+    /// The endpoint the key is for.
+    #[prop(into)]
+    endpoint: Signal<Option<Endpoint>>,
+) -> impl IntoView {
+    let input = NodeRef::<leptos::html::Input>::new();
+    let message = RwSignal::new(None::<Result<(), String>>);
+    let needed = Memo::new(move |_| endpoint.get().filter(|e| e.key_name.is_some()));
+    // What was said about another endpoint's key.
+    Effect::new(move || {
+        needed.track();
+        message.set(None);
+    });
+    let save = move || {
+        let (Some(endpoint), Some(input)) = (needed.get_untracked(), input.get_untracked()) else {
+            return;
+        };
+        let args = json!({ "endpoint": endpoint, "key": input.value() });
+        leptos::task::spawn_local(async move {
+            let result = tauri::invoke_with::<()>("save_key", &args).await;
+            if result.is_ok() {
+                input.set_value("");
+            }
+            // The window may be closed by now.
+            message.try_set(Some(result));
+        });
+    };
+    view! {
+        <Show when=move || needed.with(Option::is_some)>
+            <div class="field">
+                <label for="api-key">"API key"</label>
+                <span class="key">
+                    <input
+                        id="api-key"
+                        type="password"
+                        autocomplete="off"
+                        spellcheck="false"
+                        placeholder="Paste a key"
+                        node_ref=input
+                        on:keydown=move |ev| {
+                            if ev.key() == "Enter" && !ev.meta_key() && !ev.ctrl_key() {
+                                save();
+                            }
+                        }
+                    />
+                    <button id="save-key" on:click=move |_| save()>
+                        "Save key"
+                    </button>
+                    <span role="status">
+                        {move || {
+                            message
+                                .get()
+                                .map(|result| match result {
+                                    Ok(()) => view! { <small>"Saved in the keychain."</small> }.into_any(),
+                                    Err(e) => view! { <small class="error">{e}</small> }.into_any(),
+                                })
+                        }}
+                    </span>
+                </span>
+                <small>
+                    "Kept in your system's keychain, never in a configuration or a log. Saving replaces the key there now, if any."
+                </small>
+            </div>
+        </Show>
     }
 }

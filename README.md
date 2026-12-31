@@ -2,7 +2,7 @@
 
 Self-directed actors that talk by sending asynchronous messages.
 
-This is a ground-up rewrite. The previous code (the actor library and the Social Deduction app) is in the git history before this commit.
+This is a ground-up rewrite. The previous code (the actor library and the Social Deduction app) is at the tag [`social-deduction-v0.2.1`](https://github.com/wpm/FreeAgent/tree/social-deduction-v0.2.1).
 
 ## Layout
 
@@ -89,7 +89,7 @@ The desktop app is a [Tauri](https://tauri.app) window holding a [Leptos](https:
 
 ```sh
 rustup target add wasm32-unknown-unknown
-cargo install --locked trunk
+cargo install --locked trunk --version 0.22.3   # the version CI builds with
 cargo install --locked tauri-cli --version "^2"   # --locked: unpinned deps break the build
 cd gui
 cargo tauri dev
@@ -100,7 +100,7 @@ On Linux, Tauri needs WebKitGTK and friends first: see [Tauri's prerequisites](h
 
 The app starts with one of the default configurations: the YAML files in the apps' folders, built into the program, so nothing in the app can change them. **New** in the File menu has them all. **Load** opens a configuration of your own (or any app's, such as the YAML file above) or the log of a past run. A log shows its whole transcript at once, and its configuration becomes the loaded one, so **Run** plays the same setup again. A path given to the app as its one argument is loaded at once. A run on screen keeps the colors and sides of its own configuration, whatever is loaded since. The configuration, with any unsaved edits, and the run on screen come back when the app is opened again. Quitting during a run stops it first. The window's title is the configuration's name, marked "Edited" while it has unsaved edits, and before another one replaces it the app asks whether to save it. The toolbar says where the run on screen is, with the time left if that is limited: `Turn 2 · Night · 1:34 left` in Werewolf, `3 of 20 questions used · 12:05 left` in Twenty Questions, and `Running` for actors that do not say. A run that is over says `Ended` in place of the time. The game's own words come from the `status` it logs: `{ text, ends_in_ms }` in a `log` event's data. The bar at the bottom has the path of the run's log, with a button that copies it. The toolbar's buttons are Load (a folder), Run (a triangle, or a square to stop a run) and Settings (a gear). Load and Run are in the File menu too, as Cmd+O and Cmd+R (Ctrl elsewhere than macOS), with Save (Cmd+S) and Save As (Cmd+Shift+S). Run stays disabled until a configuration is loaded, and Load is disabled during a run. The actors run natively, on a thread of their own, exactly as in the CLI, and each episode writes its JSONL log to `Documents/Free Agent/Runs` (the transcript ends with its path). Colors come from a fixed palette (primary colors first), so a configuration looks the same every run. An actor's optional `display: { color, side }` setting decides its look: a `color` that names a palette color (`red`, `blue`, `yellow`, `green`, `orange`, `purple`, `teal`, `pink`, `brown`, `slate`) is that actor's, any other `color` key is shared by the actors that give it, an actor with none has its own, and `side` (`left` or `right`) puts its balloons there. Actors without a `side` alternate left and right in name order. Over every balloon is the speaker's name, with the role it was dealt if any, and whom it speaks to unless that is everyone: `Alice (werewolf) to Bob (werewolf)`. What the game tells some players is `Game to Carol (seer)`, and a choice only the game sees is `Carol (seer) to Game`. A `log` event whose data has an `announce` string, a change in a game, a setting that a model refused or a reply that a content filter blocked, is a centered balloon in a neutral color; only these, what a game's environment says and the app's own notices are centered.
 
-The Settings button, or **Settings…** in the menu (Cmd+, on macOS, Ctrl+, elsewhere), opens the settings. **General** holds the **Default model**, chosen from model discovery's endpoints and their models and kept as its most recent choice in Free Agent's `models.yaml`. An actor uses the model in its settings, then the one in `defaults:`, then the default model, which the run's log records in its configuration's `defaults:`. Once a configuration is loaded, there are two more tabs. The first has the configuration's name, and holds a model picker and a temperature field for `defaults:`, for the players and each of their roles, with how many there are, and for each actor, in the file's order. **Prompts** has every prompt in `prompts:`, by name, in full, with who uses it, to read and edit. The game's rules are not among them. Some models refuse a temperature; the actor then runs without one, and the transcript and the log say so. **Apply** puts the edits of all the tabs to use, from the next run on, and is enabled while there are any; a dot marks the tabs that have them. **Cancel** drops them and closes the window, but asks first if they include prompt text. **Save** writes the applied configuration back to its file (its comments are lost), and **Save As** to a new one, which it is then named after. A default configuration, and one from a run's log, has no file, so Save asks for a new one too. **Restore defaults** fills all the tabs with the default configuration that this one is based on, to apply or cancel like any other edit. Model lists come from the cached catalog at once, and stale ones are fetched in the background.
+The Settings button, or **Settings…** in the menu (Cmd+, on macOS, Ctrl+, elsewhere), opens the settings. **General** holds the **Default model**, chosen from model discovery's endpoints and their models and kept as its most recent choice in Free Agent's `models.yaml`, and takes the API key for that model's endpoint, which goes straight to the system's keychain. An actor uses the model in its settings, then the one in `defaults:`, then the default model, which the run's log records in its configuration's `defaults:`. Once a configuration is loaded, there are two more tabs. The first has the configuration's name, and holds a model picker and a temperature field for `defaults:`, for the players and each of their roles, with how many there are, and for each actor, in the file's order. **Prompts** has every prompt in `prompts:`, by name, in full, with who uses it, to read and edit. The game's rules are not among them. Some models refuse a temperature; the actor then runs without one, and the transcript and the log say so. **Apply** puts the edits of all the tabs to use, from the next run on, and is enabled while there are any; a dot marks the tabs that have them. **Cancel** drops them and closes the window, but asks first if they include prompt text. **Save** writes the applied configuration back to its file (its comments are lost), and **Save As** to a new one, which it is then named after. A default configuration, and one from a run's log, has no file, so Save asks for a new one too. **Restore defaults** fills all the tabs with the default configuration that this one is based on, to apply or cancel like any other edit. Model lists come from the cached catalog at once, and stale ones are fetched in the background.
 
 Everything in the window can be done from the keyboard: Tab and Shift+Tab go through the buttons, fields and transcript, the arrow keys go from one settings tab to the next, Cmd+Return (Ctrl+Enter) applies and Escape cancels.
 
@@ -118,6 +118,8 @@ flowchart LR
   T -- "episode-event, episode-finished" --> UI
   T --> LOG[("JSONL log")]
 ```
+
+A released app looks for a newer release when it starts, and offers to install it. On Linux only the AppImage does; a `.deb` or `.rpm` is updated by its package manager. An app built from this repository never looks.
 
 ### Choosing a model
 
@@ -217,6 +219,10 @@ One JSON object per line, each with `time`, `run` (a UUID per run) and `event`:
 | `stop` | `by` (absent when stopped from outside) |
 
 Each call of an `llm` actor's model is a `log` event whose data is `{"model_call": …}`: what was added to the actor's transcript since its last call (by message and tool-call id), the system prompt if it changed, the tools on offer, the settings used, the reply, whether it was acted on, thrown away or blocked by the endpoint's content filter, how long the call took, and the endpoint's answer as it was received. Together with the messages and tool results in the log, that is enough to rebuild every request exactly. The `llm` module's `ModelCall` documents it.
+
+## Releases
+
+[RELEASING.md](RELEASING.md) says how the desktop app and the crates are released.
 
 ## License
 
