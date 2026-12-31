@@ -19,9 +19,10 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use free_agent::llm::{Tool, ToolContext, ToolResult};
-use free_agent::{ActorSpec, Message};
+use free_agent::{ActorSpec, Message, Status};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use tokio::time::Instant;
 
 use crate::words;
 
@@ -42,7 +43,7 @@ const TIME_UP: &str = "time up";
 const GRACE_OVER: &str = "grace over";
 
 /// The host's settings that `classify` reads.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 struct HostSettings {
     /// The object; the host's model picks one when absent.
     #[serde(default)]
@@ -133,6 +134,17 @@ struct Game {
     /// can win then, and nothing more is heard.
     time_up: bool,
     over: bool,
+    /// When the time limit passes, once the game has begun.
+    ends: Option<Instant>,
+}
+
+impl Game {
+    /// How the game stands, of `limit` questions.
+    fn status(&self, limit: u32) -> Status {
+        let left = |ends: Instant| ends.saturating_duration_since(Instant::now());
+        let text = format!("{} of {limit} questions used", self.asked);
+        Status::new(text, self.ends.map(left))
+    }
 }
 
 /// The `classify` tool: see the [module](self).
@@ -148,7 +160,7 @@ pub struct Classify {
 /// When the host's `secret`, `time_limit` or `questions` setting is
 /// malformed.
 pub fn make(spec: &ActorSpec) -> anyhow::Result<Box<dyn Tool>> {
-    let settings: HostSettings = serde_json::from_value(Value::Object(spec.settings.clone()))?;
+    let settings: HostSettings = spec.read()?;
     let game = Game {
         secret: settings.secret.clone(),
         ..Game::default()
@@ -184,7 +196,8 @@ impl Classify {
         more: Value,
     ) -> anyhow::Result<()> {
         tc.context().send(None, line)?;
-        let mut entry = json!({ "announce": announce });
+        let status = self.game.borrow().status(self.settings.questions);
+        let mut entry = json!({ "announce": announce, "status": status });
         if let Value::Object(more) = more {
             for (k, v) in more {
                 entry[k] = v;
@@ -353,12 +366,18 @@ impl Tool for Classify {
         let secret = self.game.borrow().secret.clone().unwrap_or_default();
         let limit = self.settings.questions;
         let minutes = humantime::format_duration(self.settings.time_limit);
+        let status = {
+            let mut game = self.game.borrow_mut();
+            game.ends = Some(Instant::now() + self.settings.time_limit);
+            game.status(limit)
+        };
         // Logged before the host says anything, so a front end shows the
         // object first.
         tc.log(json!({
             "secret": secret,
             "source": if from_config { "config" } else { "model" },
             "announce": format!("The object is {secret}. The game begins: {limit} questions, {minutes}"),
+            "status": status,
             "questions_allowed": limit,
             "time_limit_ms": u64::try_from(self.settings.time_limit.as_millis()).unwrap_or(u64::MAX),
         }));

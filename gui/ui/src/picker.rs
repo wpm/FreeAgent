@@ -101,6 +101,9 @@ pub fn ModelPicker(
     /// Called with the reader's choice.
     #[prop(into)]
     on_change: Callback<Option<ModelSpec>>,
+    /// Whose model it is, for assistive technology.
+    #[prop(into)]
+    whose: String,
     /// What no model reads as, such as "From defaults".
     #[prop(into)]
     unset: String,
@@ -236,16 +239,17 @@ pub fn ModelPicker(
         }
     };
 
+    let model_label = format!("Model, {whose}");
     view! {
         <span class="picker">
-            <select aria-label="Endpoint" on:change=choose_endpoint>
+            <select aria-label=format!("Endpoint, {whose}") on:change=choose_endpoint>
                 <option value="" disabled=required prop:selected=move || endpoint.with(Option::is_none)>
                     {unset}
                 </option>
                 {endpoint_options}
             </select>
             <Show when=move || endpoint.with(Option::is_some)>
-                <select aria-label="Model" on:change=choose_model>
+                <select aria-label=model_label.clone() on:change=choose_model>
                     {model_options}
                 </select>
             </Show>

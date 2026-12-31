@@ -7,24 +7,56 @@ use anyhow::{Context as _, bail};
 use free_agent::{Config, Event, LoggedRun};
 use serde::{Deserialize, Serialize};
 
-use crate::kinds;
+use crate::{defaults, kinds};
 
 /// The extensions of configuration files.
 pub const CONFIGURATION: &[&str] = &["yaml", "yml"];
 /// The extension of run logs.
 pub const LOG: &str = "jsonl";
 
-/// The configuration the app runs, and the file it came from.
+/// The configuration the app runs, and where it came from.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Loaded {
-    /// The file's name, for showing.
-    pub file: String,
-    /// The configuration's own YAML file, for saving it. `None` when it
-    /// came from a run's log, which must not be written over.
-    pub path: Option<PathBuf>,
+    pub source: Source,
     pub config: Config,
-    /// Whether the configuration has edits its file lacks.
+    /// Whether the configuration has edits its source lacks.
     pub edited: bool,
+}
+
+/// Where a configuration came from. Only a file is ever written.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Source {
+    /// It is the default configuration it is based on.
+    Default,
+    /// The configuration's own YAML file.
+    File(PathBuf),
+    /// The log of a run.
+    Log(PathBuf),
+}
+
+impl Loaded {
+    /// The default configuration `config`.
+    pub fn default(config: Config) -> Self {
+        Self {
+            source: Source::Default,
+            config,
+            edited: false,
+        }
+    }
+
+    /// The name of a file to suggest for saving it.
+    pub fn suggested(&self) -> String {
+        let name = match &self.source {
+            Source::File(path) => return name(path),
+            Source::Log(path) => name(path),
+            Source::Default => {
+                let name = self.config.name.as_deref().unwrap_or("configuration");
+                return format!("{} copy.yaml", name.replace(['/', ':', '\\'], "-"));
+            }
+        };
+        format!("{}.yaml", stem(&name))
+    }
 }
 
 /// A run read from its log.
@@ -64,19 +96,40 @@ pub fn stem(file: &str) -> &str {
 }
 
 /// Writes `config` to the file at `path` as YAML, and gives it as loaded
-/// from there. Only a YAML file is written, so never a run's log.
-pub fn save(path: &Path, config: Config) -> anyhow::Result<Loaded> {
+/// from there. Only a YAML file is written, so never a run's log, and never
+/// a default configuration's own.
+pub fn save(path: &Path, mut config: Config) -> anyhow::Result<Loaded> {
     if !has_extension(path, CONFIGURATION) {
         bail!("Give the configuration a file name that ends in .yaml");
     }
-    let yaml = serde_yaml_ng::to_string(&config)?;
-    std::fs::write(path, yaml).with_context(|| format!("writing {}", path.display()))?;
+    if std::fs::read_to_string(path).is_ok_and(|text| defaults::is_file_of_one(&text)) {
+        bail!(
+            "{} is a default configuration, which cannot be changed. Save under another name.",
+            path.display()
+        );
+    }
+    // A log may name a default this app does not have. Its rules are then
+    // the only ones there are.
+    if config
+        .based_on
+        .as_deref()
+        .is_some_and(|id| defaults::get(id).is_err())
+    {
+        config.based_on = None;
+    }
+    std::fs::write(path, config.to_yaml()?)
+        .with_context(|| format!("writing {}", path.display()))?;
     Ok(Loaded {
-        file: name(path),
-        path: Some(path.to_path_buf()),
+        source: Source::File(path.to_path_buf()),
         config,
         edited: false,
     })
+}
+
+/// Writes `config` to a new file at `path`, which it is called after.
+pub fn save_as(path: &Path, mut config: Config) -> anyhow::Result<Loaded> {
+    config.name = Some(stem(&name(path)).to_owned());
+    save(path, config)
 }
 
 /// Reads the file at `path`, whichever kind its extension says it is. The
@@ -90,10 +143,10 @@ pub fn read(path: &Path) -> anyhow::Result<Opened> {
 
 fn parse(path: &Path) -> anyhow::Result<Opened> {
     if has_extension(path, CONFIGURATION) {
+        let config = Config::load(path, &defaults::all())?;
         let loaded = Loaded {
-            file: name(path),
-            path: Some(path.to_path_buf()),
-            config: Config::load(path)?,
+            source: Source::File(path.to_path_buf()),
+            config,
             edited: false,
         };
         Ok(Opened { loaded, run: None })
@@ -101,8 +154,7 @@ fn parse(path: &Path) -> anyhow::Result<Opened> {
         let LoggedRun { config, events, .. } = LoggedRun::load(path)?;
         Ok(Opened {
             loaded: Loaded {
-                file: name(path),
-                path: None,
+                source: Source::Log(path.to_path_buf()),
                 config,
                 edited: false,
             },
@@ -136,15 +188,15 @@ mod tests {
         let yaml = folder.path().join("game.YAML");
         std::fs::write(&yaml, "actors: { a: { kind: asker } }").unwrap();
         let opened = read(&yaml).unwrap();
-        assert_eq!(opened.loaded.file, "game.YAML");
-        assert_eq!(opened.loaded.path, Some(yaml));
+        assert_eq!(opened.loaded.suggested(), "game.YAML");
+        assert_eq!(opened.loaded.source, Source::File(yaml));
         assert!(opened.run.is_none());
 
         let log = folder.path().join("run.jsonl");
         std::fs::write(&log, LOG_TEXT).unwrap();
         let opened = read(&log).unwrap();
-        assert_eq!(opened.loaded.file, "run.jsonl");
-        assert_eq!(opened.loaded.path, None, "Save must not write over the log");
+        assert_eq!(opened.loaded.suggested(), "run.yaml");
+        assert_eq!(opened.loaded.source, Source::Log(log.clone()));
         assert_eq!(opened.loaded.config.actors["a"].kind, "asker");
         let run = opened.run.unwrap();
         assert_eq!((run.log, run.events.len()), (log, 2));
@@ -160,12 +212,38 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&log).unwrap(), LOG_TEXT);
 
         let yaml = folder.path().join(format!("{}.yaml", stem("run.jsonl")));
-        let saved = save(&yaml, config).unwrap();
-        assert_eq!(
-            (saved.file.as_str(), &saved.path),
-            ("run.yaml", &Some(yaml.clone()))
-        );
+        let saved = save_as(&yaml, config).unwrap();
+        assert_eq!(saved.source, Source::File(yaml.clone()));
+        assert_eq!(saved.config.name.as_deref(), Some("run"));
         assert_eq!(read(&yaml).unwrap().loaded.config.actors["a"].kind, "asker");
+    }
+
+    #[test]
+    fn a_default_is_saved_as_a_copy_without_its_rules_and_never_over_itself() {
+        let folder = tempfile::tempdir().unwrap();
+        // As in the source: with rules of its own, and without.
+        for default in defaults::all() {
+            let own = folder.path().join("own.yaml");
+            std::fs::write(&own, default.yaml).unwrap();
+            let config = default.config().unwrap();
+            assert!(save(&own, config).is_err(), "{}", default.id);
+            assert_eq!(std::fs::read_to_string(&own).unwrap(), default.yaml);
+        }
+
+        let loaded = Loaded::default(defaults::get("werewolf/two-models").unwrap());
+        assert_eq!(loaded.suggested(), "Werewolf (two models) copy.yaml");
+        let mut config = loaded.config;
+        config.prompts["bold"] = "Be bolder.".into();
+        let copy = folder.path().join("Wolves.yaml");
+        let saved = save_as(&copy, config).unwrap();
+        let text = std::fs::read_to_string(&copy).unwrap();
+        assert!(!text.contains("Nobody can choose themselves"), "{text}");
+        let read = read(&copy).unwrap().loaded;
+        assert_eq!(read.config, saved.config);
+        assert_eq!(read.config.name.as_deref(), Some("Wolves"));
+        assert!(read.config.prompt("rules").is_some());
+        // And saved again over itself.
+        save(&copy, read.config).unwrap();
     }
 
     #[test]

@@ -1,10 +1,10 @@
 //! What the transcript says of a run, from its events. A live run and one
 //! loaded from its log become entries here alike, so they look the same.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use free_agent_types::social::{Act, Cast, Change, Seen, Told, count_in_words, in_words};
-use free_agent_types::{Event, Message};
+use free_agent_types::{Dealt, Event, Message};
 
 use crate::layout::{announcement, balloon_text};
 
@@ -15,11 +15,17 @@ pub const NOTICE: &str = "notice";
 /// the game, or what a game's environment says.
 pub const ANNOUNCE: &str = "announce";
 
+/// What a label calls the game itself, which is no actor's name.
+const GAME: &str = "Game";
+
 /// One entry of the transcript.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
     /// The actor that speaks, or [`NOTICE`] or [`ANNOUNCE`].
     pub name: String,
+    /// What is written over the balloon: who speaks, and to whom unless it
+    /// is to everyone. Nothing, over a notice or what everyone is told.
+    pub label: Option<String>,
     /// What it says, in Markdown.
     pub text: String,
 }
@@ -28,6 +34,7 @@ impl Entry {
     fn notice(text: String) -> Self {
         Self {
             name: NOTICE.into(),
+            label: None,
             text,
         }
     }
@@ -35,19 +42,10 @@ impl Entry {
     fn announce(text: String) -> Self {
         Self {
             name: ANNOUNCE.into(),
+            label: None,
             text,
         }
     }
-}
-
-/// `text`, marked as private to `names`, or to whoever says it if there are
-/// none.
-fn private(names: &BTreeSet<String>, text: &str) -> String {
-    if names.is_empty() {
-        return format!("*Private*\n\n{text}");
-    }
-    let names: Vec<&str> = names.iter().map(String::as_str).collect();
-    format!("*Private: {}*\n\n{text}", names.join(", "))
 }
 
 /// The environment's words as Markdown that keeps their lines.
@@ -55,8 +53,8 @@ fn lines(text: &str) -> String {
     text.replace('\n', "\n\n")
 }
 
-/// What the balloon of a player who voted says: the vote, how the ballot
-/// stands with it, and who else sees it.
+/// What the balloon of a player who voted says: the vote, and how the
+/// ballot stands with it.
 fn vote_text(cast: &Cast) -> String {
     let unseen = matches!(&cast.seen_by, Seen::Only(names) if names.is_empty());
     let mut text = match &cast.vote.choice {
@@ -68,10 +66,7 @@ fn vote_text(cast: &Cast) -> String {
     if cast.vote.choice.is_none() || cast.count.iter().map(|c| c.votes).sum::<usize>() > 1 {
         text = format!("{text} *{}*", count_in_words(&cast.count));
     }
-    match &cast.seen_by {
-        Seen::Everyone => text,
-        Seen::Only(names) => private(names, &text),
-    }
+    text
 }
 
 /// Turns one run's events into entries, in order.
@@ -82,6 +77,8 @@ fn vote_text(cast: &Cast) -> String {
 /// shown once it counts.
 #[derive(Clone, Default)]
 pub struct Teller {
+    /// The role each player was dealt, by the player's name.
+    roles: BTreeMap<String, String>,
     /// What the environment has just told everyone. It sends each of them a
     /// message with the same words, one after another.
     told: Option<String>,
@@ -105,24 +102,55 @@ impl Teller {
         self.other(event).into_iter().collect()
     }
 
+    /// An actor's name, with its role if it was dealt one: `Carol (seer)`.
+    fn named(&self, name: &str) -> String {
+        match self.roles.get(name) {
+            Some(role) => format!("{name} ({role})"),
+            None => name.to_owned(),
+        }
+    }
+
+    /// The label of what `from` says to the actors in `to`:
+    /// `Alice (werewolf) to Bob (werewolf)`.
+    fn to(&self, from: &str, to: &BTreeSet<String>) -> String {
+        let to: Vec<String> = to.iter().map(|name| self.named(name)).collect();
+        format!("{from} to {}", to.join(", "))
+    }
+
+    /// The label of what the actor `name` does where only the actors in
+    /// `seen` can see it: everyone for `None`, only the game if empty.
+    fn label(&self, name: &str, seen: Option<&BTreeSet<String>>) -> String {
+        let name = self.named(name);
+        match seen {
+            None => name,
+            Some(seen) if seen.is_empty() => format!("{name} to {GAME}"),
+            Some(seen) => self.to(&name, seen),
+        }
+    }
+
     fn send(&mut self, message: &Message, recipients: &BTreeSet<String>) -> Vec<Entry> {
         if message.is_thought() || Act::read(&message.payload).is_some() {
             return Vec::new();
         }
         let Some(told) = Told::read(&message.payload) else {
             let entry = balloon_text(message).map(|text| Entry {
+                label: Some(self.label(&message.from, message.to.as_ref())),
                 name: message.from.clone(),
                 text,
             });
             return entry.into_iter().collect();
         };
         if let Some(name) = told.speaker {
-            let text = if told.private.is_empty() {
-                told.text
+            let (seen, text) = if told.private.is_empty() {
+                (None, told.text)
             } else {
-                private(recipients, &told.private)
+                (Some(recipients), told.private)
             };
-            return vec![Entry { name, text }];
+            return vec![Entry {
+                label: Some(self.label(&name, seen)),
+                name,
+                text,
+            }];
         }
         if told
             .changes
@@ -138,7 +166,10 @@ impl Teller {
             self.told = Some(told.text);
         }
         if !told.private.is_empty() {
-            entries.push(Entry::announce(private(recipients, &lines(&told.private))));
+            entries.push(Entry {
+                label: Some(self.to(GAME, recipients)),
+                ..Entry::announce(lines(&told.private))
+            });
         }
         entries
     }
@@ -146,10 +177,17 @@ impl Teller {
     fn other(&mut self, event: &Event) -> Option<Entry> {
         match event {
             Event::Log { data, .. } => match Cast::read(data) {
-                Some(cast) => Some(Entry {
-                    text: vote_text(&cast),
-                    name: cast.vote.voter,
-                }),
+                Some(cast) => {
+                    let seen = match &cast.seen_by {
+                        Seen::Everyone => None,
+                        Seen::Only(names) => Some(names),
+                    };
+                    Some(Entry {
+                        label: Some(self.label(&cast.vote.voter, seen)),
+                        text: vote_text(&cast),
+                        name: cast.vote.voter,
+                    })
+                }
                 None => announcement(event).map(|text| Entry::announce(text.into())),
             },
             Event::Error { actor, id, error } => {
@@ -166,10 +204,12 @@ impl Teller {
                     None => "*The episode was stopped.*".into(),
                 }))
             }
-            Event::Start { .. }
-            | Event::Send { .. }
-            | Event::Deliver { .. }
-            | Event::Timer { .. } => None,
+            Event::Start { deal, .. } => {
+                let role = |dealt: &Dealt| Some((dealt.name.clone(), dealt.role.clone()?));
+                self.roles = deal.iter().filter_map(role).collect();
+                None
+            }
+            Event::Send { .. } | Event::Deliver { .. } | Event::Timer { .. } => None,
         }
     }
 
@@ -208,15 +248,21 @@ mod tests {
         serde_json::from_value(json).unwrap()
     }
 
-    fn texts(events: &[Event]) -> Vec<(String, String)> {
+    /// Each entry's name, label if it has one, and text.
+    fn texts(events: &[Event]) -> Vec<(String, String, String)> {
         entries(events, "run.jsonl")
             .into_iter()
-            .map(|e| (e.name, e.text))
+            .map(|e| (e.name, e.label.unwrap_or_default(), e.text))
             .collect()
     }
 
-    fn row(name: &str, text: &str) -> (String, String) {
-        (name.into(), text.into())
+    /// An entry without a label.
+    fn row(name: &str, text: &str) -> (String, String, String) {
+        labelled(name, "", text)
+    }
+
+    fn labelled(name: &str, label: &str, text: &str) -> (String, String, String) {
+        (name.into(), label.into(), text.into())
     }
 
     #[test]
@@ -229,6 +275,8 @@ mod tests {
             { "event": "log", "actor": "host", "data": { "note": 1 } },
             { "event": "send", "recipients": ["a"],
               "message": { "id": "host/2", "from": "host", "to": null, "payload": "Hello." } },
+            { "event": "send", "recipients": ["a"],
+              "message": { "id": "host/3", "from": "host", "to": ["a"], "payload": [2, 3] } },
             { "event": "deliver", "actor": "a", "id": "host/2" },
             { "event": "stop", "by": "host" }
         ]));
@@ -236,7 +284,8 @@ mod tests {
             texts(&run),
             [
                 row(ANNOUNCE, "The game begins"),
-                row("host", "Hello."),
+                labelled("host", "host", "Hello."),
+                labelled("host", "host to a", "[2,3]"),
                 row(NOTICE, "*host stopped the episode.*"),
                 row(NOTICE, "*Log: `run.jsonl`*"),
             ]
@@ -244,7 +293,7 @@ mod tests {
     }
 
     #[test]
-    fn a_social_game_shows_what_was_heard_once_and_marks_what_was_private() {
+    fn a_social_game_shows_what_was_heard_once_and_says_who_heard_it() {
         let send = |from: &str, to: &[&str], payload: serde_json::Value| {
             json!({ "event": "send", "recipients": to,
                 "message": { "id": "m/1", "from": from, "to": to, "payload": payload } })
@@ -256,7 +305,12 @@ mod tests {
             } } })
         };
         let run = events(json!([
-            { "event": "start" },
+            { "event": "start", "deal": [
+                { "name": "Alice", "role": "werewolf" },
+                { "name": "Carol", "role": "werewolf" },
+                { "name": "Eve", "role": "seer" },
+                { "name": "Bob" },
+            ] },
             // The same words for everyone are one entry.
             send("env", &["Alice"], json!({ "text": "Night.\nHush.", "private": "You are a wolf." })),
             send("env", &["Bob", "Eve"], json!({ "text": "Night.\nHush." })),
@@ -282,16 +336,21 @@ mod tests {
             shown[..shown.len() - 2],
             [
                 row(ANNOUNCE, "Night.\n\nHush."),
-                row(ANNOUNCE, "*Private: Alice*\n\nYou are a wolf."),
-                row("Alice", "*Private: Carol*\n\nBob?"),
-                row("Alice", "Morning!"),
-                row("Bob", "Votes for **Eve**. *Bob 2, Eve 1.*"),
-                row(
+                labelled(ANNOUNCE, "Game to Alice (werewolf)", "You are a wolf."),
+                labelled("Alice", "Alice (werewolf) to Carol (werewolf)", "Bob?"),
+                labelled("Alice", "Alice (werewolf)", "Morning!"),
+                labelled("Bob", "Bob", "Votes for **Eve**. *Bob 2, Eve 1.*"),
+                labelled(
                     "Alice",
-                    "*Private: Carol*\n\nVotes for **Bob**. *Bob 2, Eve 1.*"
+                    "Alice (werewolf) to Carol (werewolf)",
+                    "Votes for **Bob**. *Bob 2, Eve 1.*"
                 ),
-                row("Eve", "*Private*\n\nChooses **Bob**. *Bob 2, Eve 1.*"),
-                row("Bob", "Takes the vote back. *Bob 2, Eve 1.*"),
+                labelled(
+                    "Eve",
+                    "Eve (seer) to Game",
+                    "Chooses **Bob**. *Bob 2, Eve 1.*"
+                ),
+                labelled("Bob", "Bob", "Takes the vote back. *Bob 2, Eve 1.*"),
                 row(ANNOUNCE, "Night.\n\nHush."),
             ]
         );

@@ -7,12 +7,16 @@
 # key ANTHROPIC_API_KEY from the keychain or the environment. No
 # temperature is set: Claude models from 4.7 on refuse one below 1.
 
+name: Twenty Questions (three players)
+
 defaults:
   model:
     endpoint: { base_url: https://api.anthropic.com/v1, key_name: ANTHROPIC_API_KEY }
     model: claude-haiku-5-5
 
-prompts:
+# The game's, not a player's. The desktop app does not show them, and a
+# configuration made from this one gets them from here.
+game_rules:
   host: |
     You are the host of a game of Twenty Questions. You have a secret
     object in mind, and the players work together to find it by putting
@@ -41,8 +45,10 @@ prompts:
     You are playing Twenty Questions with other players, as a team. The
     host has a secret object in mind. The team has twenty yes-or-no
     questions to find it, and a guess ("Is it a teapot?") uses one of
-    them. Everyone hears everything that is said.
+    them. Only the host answers questions. Everyone hears everything that
+    is said.
 
+prompts:
   team: |
     Talk a question over with the others before anyone puts it to the
     host. To propose one, say it to the team; it is not asked yet. Once
@@ -51,9 +57,9 @@ prompts:
 
     One question to the host at a time: after a question is put, everyone
     waits for the host's answer. Keep every message under twenty words.
-    Only the host answers questions: never predict, invent or repeat an
-    answer. When you have nothing new to add, or someone else is about to
-    speak, call wait instead of saying something.
+    Never predict, invent or repeat an answer. When you have nothing new
+    to add, or someone else is about to speak, call wait instead of saying
+    something.
 
   scout: |
     Your part: propose the question that splits what is left in half.

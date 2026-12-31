@@ -31,7 +31,7 @@
 //!     kind: werewolf
 //!     thoughts: [start]   # needed: it begins the game
 //!     night: 2m           # optional: the most a night may take
-//!     day: 8m             # optional: the most a day may take
+//!     day: 3m             # optional: the most a day may take
 //!     settle: 20s         # how long a decision must stand
 //!     seed: 1             # optional: breaks ties the same way each time
 //! ```
@@ -42,28 +42,29 @@
 //! environment logs these facts: `seed`, `phase`, `finding` (what a seer
 //! learned), `tie` (what was chosen at random, and from what), `death`, and
 //! at the end `outcome`, with the side that won and who was alive. It says
-//! nothing of how well anyone played.
+//! nothing of how well anyone played. With each `phase` is a [`Status`],
+//! for a front end to show.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-use anyhow::{Context as _, bail};
+use anyhow::bail;
 use async_trait::async_trait;
 use free_agent::social::{
     Ballot, Choice, Closed, Discussion, Heard, Options, Reveal, SETTLE, Table, all_agree, most,
 };
-use free_agent::{Actor, ActorSpec, Context, Deal, Message};
+use free_agent::{Actor, ActorSpec, Context, Deal, Message, Status};
 use rand::rngs::StdRng;
 use rand::seq::IndexedRandom;
 use rand::{Rng, SeedableRng};
-use serde::Deserialize;
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
 
 use crate::{Role, Side, words};
 
 /// The environment's settings.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 struct Settings {
     /// The most a night may take.
     #[serde(default, with = "humantime_serde")]
@@ -246,7 +247,8 @@ impl Night {
     /// The first night, or the night after a day.
     fn fall(state: &mut State, settings: &Settings, ctx: &Context) -> anyhow::Result<Self> {
         state.round += 1;
-        ctx.log(json!({ "phase": { "night": state.round } }));
+        let status = Status::new(words::status(state.round, "Night"), settings.night);
+        ctx.log(json!({ "phase": { "night": state.round }, "status": status }));
         state
             .table
             .announce(words::night(state.round, settings.night));
@@ -377,7 +379,8 @@ impl Night {
 impl Day {
     /// The day after a night.
     fn dawn(state: &mut State, settings: &Settings, ctx: &Context) -> anyhow::Result<Self> {
-        ctx.log(json!({ "phase": { "day": state.round } }));
+        let status = Status::new(words::status(state.round, "Day"), settings.day);
+        ctx.log(json!({ "phase": { "day": state.round }, "status": status }));
         state.table.announce(words::day(state.round, settings.day));
         let alive = state.alive.clone();
         let talk = Discussion::among("village", alive.clone());
@@ -434,8 +437,7 @@ impl Werewolf {
     /// game with, a player has no role, or the game cannot be played: there
     /// is no werewolf, or the werewolves have won already.
     pub fn build(spec: &ActorSpec, deal: &Deal<Role>) -> anyhow::Result<Box<dyn Actor>> {
-        let settings: Settings = serde_json::from_value(Value::Object(spec.settings.clone()))
-            .with_context(|| format!("{:?}'s settings", spec.name))?;
+        let settings: Settings = spec.read()?;
         let thoughts = spec.config.actors.get(spec.name).map(|a| &a.thoughts);
         if thoughts.is_none_or(Vec::is_empty) {
             bail!("nothing begins the game: give it thoughts: [start]");

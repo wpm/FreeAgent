@@ -6,12 +6,16 @@
 # key ANTHROPIC_API_KEY from the keychain or the environment. No
 # temperature is set: Claude models from 4.7 on refuse one below 1.
 
+name: Twenty Questions (one player)
+
 defaults:
   model:
     endpoint: { base_url: https://api.anthropic.com/v1, key_name: ANTHROPIC_API_KEY }
     model: claude-haiku-5-5
 
-prompts:
+# The game's, not a player's. The desktop app does not show them, and a
+# configuration made from this one gets them from here.
+game_rules:
   host: |
     You are the host of a game of Twenty Questions. You have a secret
     object in mind, and the players work together to find it by putting
@@ -36,16 +40,19 @@ prompts:
     Your own notes ("[thought, ...]") need no entry. Your replies are
     numbered and said for you.
 
-  player: |
+  rules: |
     You are playing Twenty Questions. The host has a secret object in mind.
     You have twenty yes-or-no questions to find it, and a guess ("Is it a
-    teapot?") uses one of them. You are the only player.
+    teapot?") uses one of them. You are the only player. Only the host
+    answers questions.
 
+prompts:
+  player: |
     Put each question to the host by starting it with "Host:". Ask one
     question at a time, then wait for the host's answer before you ask the
     next. Use each answer: ask what splits the remaining possibilities in
-    half, and guess by name once few candidates remain. Only the host
-    answers: never answer your own questions or predict an answer.
+    half, and guess by name once few candidates remain. Never answer your
+    own questions or predict an answer.
 
 actors:
   host:
@@ -61,5 +68,5 @@ actors:
     display: { color: blue }
   alice:
     kind: llm
-    prompt: [player]
+    prompt: [rules, player]
     tools: [say, wait]

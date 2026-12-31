@@ -3,13 +3,11 @@
 use std::cell::RefCell;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use anyhow::Context as _;
 use async_trait::async_trait;
 use rand::SeedableRng;
 use rand::rngs::StdRng;
 use rand::seq::IndexedRandom;
-use serde::Deserialize;
-use serde_json::Value;
+use serde::{Deserialize, Serialize};
 
 use super::{Act, Change, Told};
 use crate::{Actor, ActorSpec, Context, Message, to};
@@ -28,7 +26,7 @@ pub struct Random {
     rng: RefCell<StdRng>,
 }
 
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 struct Settings {
     #[serde(default)]
     seed: Option<u64>,
@@ -41,8 +39,7 @@ impl Random {
     ///
     /// When `seed` is not a whole number, zero or more.
     pub fn build(spec: &ActorSpec) -> anyhow::Result<Box<dyn Actor>> {
-        let settings: Settings = serde_json::from_value(Value::Object(spec.settings.clone()))
-            .with_context(|| format!("{:?}'s settings", spec.name))?;
+        let settings: Settings = spec.read()?;
         let rng = match settings.seed {
             Some(seed) => {
                 let mut hasher = DefaultHasher::new();

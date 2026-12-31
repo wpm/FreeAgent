@@ -115,6 +115,8 @@ pub fn episode(config: &Config, log: impl Write + 'static) -> anyhow::Result<Epi
 mod tests {
     use std::collections::HashSet;
 
+    use free_agent::Event;
+
     use super::*;
 
     const SEVEN: &str = include_str!("../../apps/werewolf/seven-players.yaml");
@@ -147,21 +149,74 @@ mod tests {
         // The model's endpoint needs no key, so building looks up nothing
         // in the keychain.
         let config = Config::from_yaml(
-            "defaults: { model: { endpoint: { base_url: http://localhost:11434/v1 }, model: m } }\nactors: {}",
+            "defaults: { model: { endpoint: { base_url: http://localhost:11434/v1 }, model: m } }\nactors: { a: { kind: any } }",
         )
         .unwrap();
         let build = |kind| {
-            build(&ActorSpec {
-                name: "a",
-                kind,
-                settings: config.defaults.clone(),
-                config: &config,
-            })
+            let mut spec = ActorSpec::new("a", &config).unwrap();
+            spec.kind = kind;
+            build(&spec)
         };
         for kind in KINDS.iter().flat_map(|some| some.kinds) {
             assert!(build(kind).is_ok(), "{kind}");
         }
         assert!(build("nope").is_err());
+    }
+
+    /// The configuration in the log of an episode of `config` that is
+    /// stopped at once.
+    fn logged(config: &Config) -> Config {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let episode = episode(config, file.reopen().unwrap()).unwrap();
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(episode.start(std::future::ready(())))
+            .unwrap();
+        let log = std::fs::read_to_string(file.path()).unwrap();
+        match serde_json::from_str(log.lines().next().unwrap()).unwrap() {
+            Event::Start { config, .. } => *config.unwrap(),
+            other => panic!("the log starts with {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_log_has_the_settings_the_configuration_leaves_out() {
+        const MODEL: &str =
+            "model: { endpoint: { base_url: http://localhost:11434/v1 }, model: m }";
+        let config = Config::from_yaml(&format!(
+            "defaults: {{ {MODEL}, reconsider: false }}
+players:
+  count: 4
+  kind: llm
+  roles:
+    werewolf: {{ count: 1, max_tokens: 9 }}
+    villager:
+actors: {{ environment: {{ kind: werewolf, thoughts: [start] }} }}"
+        ))
+        .unwrap();
+        let log = logged(&config);
+        assert_eq!(log.actors["environment"].settings["settle"], "20s");
+        let roles = &log.players.as_ref().unwrap().roles;
+        let block = |role: &str| roles[role].as_slice()[0].settings.clone();
+        assert_eq!(block("villager")["max_tokens"], 1024);
+        // What the configuration does give stays as and where it is.
+        assert_eq!(block("werewolf")["max_tokens"], 9);
+        assert!(!block("villager").contains_key("reconsider"));
+        // Run again, there is nothing left to fill in.
+        assert_eq!(logged(&log), log);
+
+        let config = Config::from_yaml(&format!(
+            "defaults: {{ {MODEL} }}\nactors: {{ host: {{ kind: llm, tools: [classify] }} }}"
+        ))
+        .unwrap();
+        let host = &logged(&config).actors["host"].settings;
+        assert_eq!(host["questions"], 20);
+        assert!(host["time_limit"].is_string());
+        assert_eq!(host["reconsider"], true);
+        // Nothing is sent for it, so there is nothing to record.
+        assert!(!host.contains_key("temperature"));
     }
 
     #[test]

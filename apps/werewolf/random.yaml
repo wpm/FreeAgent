@@ -3,6 +3,8 @@
 #
 #   cargo run -p free-agent-werewolf -- apps/werewolf/random.yaml --log game.jsonl
 
+name: Werewolf (random votes)
+
 actors:
   environment:
     kind: werewolf

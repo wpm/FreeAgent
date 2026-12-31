@@ -6,11 +6,17 @@
 
 use anyhow::{Context as _, bail};
 use async_trait::async_trait;
-use free_agent::{Actor, ActorSpec, Context, Message, to};
+use free_agent::{Actor, ActorSpec, BuiltIn, Context, Message, to};
 use serde::Deserialize;
 
 /// The kinds of actor an Adder configuration can name.
 pub const KINDS: &[&str] = &["asker", "adder"];
+
+/// The configurations that come with the app.
+pub const DEFAULTS: &[BuiltIn] = &[BuiltIn {
+    id: "adder",
+    yaml: include_str!("../adder.yaml"),
+}];
 
 /// Builds an actor of one of [`KINDS`]. Adder's kinds have no settings,
 /// and ignore any they are given.

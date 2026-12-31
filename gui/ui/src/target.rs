@@ -1,4 +1,4 @@
-//! Whose settings a row of the Configuration tab edits, and how.
+//! Whose settings a row of the configuration's tab edits, and how.
 
 use free_agent_types::{ActorSettings, Block, Config};
 use serde_json::Value;
@@ -82,6 +82,15 @@ pub fn users(config: &Config, name: &str) -> Vec<String> {
         })
         .filter(|row| row.target.prompts(config).iter().any(|p| p == name))
         .map(|row| row.label)
+        .collect()
+}
+
+/// Those of `names` that name prompts of `config`'s the reader may see and
+/// change: not the game's own.
+pub fn editable(config: &Config, names: impl IntoIterator<Item = String>) -> Vec<String> {
+    let names = names.into_iter();
+    names
+        .filter(|name| !config.game_rules.contains_key(name))
         .collect()
 }
 
@@ -270,6 +279,17 @@ actors:
         let plain = "defaults: {}\nplayers: { count: 2, kind: llm, prompt: [rules] }\nactors: {}";
         let plain = Config::from_yaml(plain).unwrap();
         assert_eq!(users(&plain, "rules"), ["players:"]);
+    }
+
+    #[test]
+    fn the_games_own_prompts_are_not_for_the_reader() {
+        let config = Config::from_yaml(
+            "game_rules: { rules: R }\nprompts: { wolf: W }\nactors: { a: { kind: llm, prompt: [rules, wolf] } }",
+        )
+        .unwrap();
+        let all = Target::Actor("a".into()).prompts(&config);
+        assert_eq!(all, ["rules", "wolf"]);
+        assert_eq!(editable(&config, all), ["wolf"]);
     }
 
     #[test]

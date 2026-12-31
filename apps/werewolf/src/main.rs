@@ -27,7 +27,7 @@ struct Cli {
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
-    let config = Config::load(&cli.config)?;
+    let config = Config::load(&cli.config, free_agent_werewolf::DEFAULTS)?;
     let log: Box<dyn Write> = if cli.log.as_os_str() == "-" {
         Box::new(std::io::stdout())
     } else {
