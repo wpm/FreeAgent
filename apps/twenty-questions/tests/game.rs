@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use free_agent::llm::{Chat, ChatError, Reply, Request, ToolCall, Turn};
-use free_agent::{Actor, ActorSpec, Config, Context, Episode, Message};
+use free_agent::{Actor, ActorSpec, Config, Context, Episode, Message, Status};
 use free_agent_twenty_questions::classify::GRACE;
 use free_agent_twenty_questions::kind;
 use serde_json::{Value, json};
@@ -309,6 +309,19 @@ async fn the_players_win_by_naming_the_object() {
             .iter()
             .any(|n| n["secret"] == "a teapot" && n["source"] == "config")
     );
+    let statuses: Vec<Status> = notes.iter().filter_map(|n| Status::read(n)).collect();
+    let used: Vec<&str> = statuses.iter().map(|s| s.text.as_str()).collect();
+    assert_eq!(
+        used,
+        [
+            "0 of 20 questions used",
+            "1 of 20 questions used",
+            "2 of 20 questions used",
+        ]
+    );
+    // The time left is the game's, not each question's.
+    assert_eq!(statuses[0].ends_in_ms, Some(15 * 60 * 1000));
+    assert!(statuses[2].ends_in_ms < statuses[0].ends_in_ms);
     // Every message was classified, chatter too.
     let classified: Vec<Value> = notes
         .iter()

@@ -10,12 +10,14 @@ mod icons;
 mod keyboard;
 mod layout;
 mod picker;
+mod progress;
 mod properties;
 mod target;
 mod tauri;
 mod transcript;
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use free_agent_types::{Config, Event};
 use leptos::prelude::*;
@@ -26,6 +28,7 @@ use serde::Deserialize;
 use icons::IconButton;
 use layout::{PALETTE, Placement, Side, started};
 use picker::{Catalog, ModelSpec};
+use progress::Progress;
 use properties::{Properties, Settings};
 use transcript::{ANNOUNCE, Entry, NOTICE, Teller, entries};
 
@@ -144,6 +147,9 @@ struct Shown {
     /// Where the run's own configuration puts its actors, whatever
     /// configuration is loaded now.
     placements: RwSignal<BTreeMap<String, Placement>>,
+    progress: RwSignal<Progress>,
+    /// The path of its log.
+    log: RwSignal<Option<String>>,
     teller: StoredValue<Teller>,
     /// How many runs have been shown. It is part of each entry's id, as
     /// the transcript keeps what it drew for an id it has seen.
@@ -155,6 +161,8 @@ impl Shown {
         Self {
             transcript: RwSignal::new(Vec::new()),
             placements: RwSignal::new(BTreeMap::new()),
+            progress: RwSignal::new(Progress::default()),
+            log: RwSignal::new(None),
             teller: StoredValue::new(Teller::default()),
             count: StoredValue::new(0),
         }
@@ -189,8 +197,15 @@ impl Shown {
         });
     }
 
-    /// Shows the live run's next event.
-    fn event(self, event: &Event) {
+    /// Shows the live run's next event, which happened at `now`, if that is
+    /// known (see [`now`]).
+    fn event(self, event: &Event, now: Option<f64>) {
+        // Few events change it, and only those need drawing.
+        self.progress.maybe_update(|progress| {
+            let was = progress.clone();
+            progress.event(event, now);
+            *progress != was
+        });
         if let Some(placed) = started(event) {
             self.start(placed);
         }
@@ -203,6 +218,7 @@ impl Shown {
 
     /// Says how the live run ended, and where its log is.
     fn finish(self, log: &str) {
+        self.progress.update(Progress::finish);
         self.push(self.teller.with_value(|teller| teller.finish(log)));
     }
 
@@ -210,7 +226,17 @@ impl Shown {
     fn load(self, run: &Run) {
         self.start(run.events.iter().find_map(started).unwrap_or_default());
         self.push(entries(&run.events, &run.log));
+        let mut progress = Progress::default();
+        run.events.iter().for_each(|e| progress.event(e, None));
+        progress.finish();
+        self.progress.set(progress);
+        self.log.set(Some(run.log.clone()));
     }
+}
+
+/// The time on a clock that only goes forward, in milliseconds.
+fn now() -> f64 {
+    window().performance().map_or(0.0, |clock| clock.now())
 }
 
 /// How each entry looks, from where its actor is placed:
@@ -305,7 +331,10 @@ fn App() -> impl IntoView {
                     running.set(current.running);
                     match current.run {
                         Some(run) if current.running => {
-                            run.events.iter().for_each(|event| shown.event(event));
+                            shown.log.set(Some(run.log));
+                            // When they happened is not known here, so there
+                            // is no countdown until the game's next status.
+                            run.events.iter().for_each(|event| shown.event(event, None));
                         }
                         Some(run) => shown.load(&run),
                         None => {}
@@ -313,9 +342,10 @@ fn App() -> impl IntoView {
                 }
                 Err(e) => error.set(Some(e)),
             }
+            tauri::listen("episode-log", move |log| shown.log.set(Some(log))).await;
             tauri::listen("episode-event", move |event: Event| {
                 starting.set(false);
-                shown.event(&event);
+                shown.event(&event, Some(now()));
             })
             .await;
             tauri::listen("episode-finished", move |finished: Finished| {
@@ -343,6 +373,26 @@ fn App() -> impl IntoView {
                 .into(),
         ));
     }
+
+    // The window has the configuration's name, as a document's window has the
+    // document's.
+    let title = Memo::new(move |_| {
+        loaded.with(|l| match l {
+            Some(l) if l.edited => format!("{} — Edited", l.title()),
+            Some(l) => l.title(),
+            None => "Free Agent".to_owned(),
+        })
+    });
+    Effect::new(move || {
+        let args = serde_json::json!({ "title": title.get() });
+        if tauri::available() {
+            spawn_local(async move {
+                if let Err(e) = tauri::invoke_with::<()>("set_title", &args).await {
+                    leptos::logging::error!("could not set the window's title: {e}");
+                }
+            });
+        }
+    });
 
     // Loading would swap the configuration under the settings' edits.
     let can_load = move || !running.get() && !show_properties.get();
@@ -427,14 +477,7 @@ fn App() -> impl IntoView {
         <RichChatStyle names=names />
         <div class="app" inert=move || show_properties.get()>
             <header class="toolbar">
-                <span class="config-name" title=move || loaded.with(|l| l.as_ref().map(Loaded::file))>
-                    {move || match loaded.get() {
-                        Some(l) => l.title(),
-                        None => "No configuration loaded".to_string(),
-                    }}
-                    {move || loaded.with(|l| l.as_ref().is_some_and(|l| l.edited)).then_some(" · Edited")}
-                    {move || starting.get().then_some(" · Starting…")}
-                </span>
+                <Status progress=shown.progress starting=starting />
                 <span class="spacer"></span>
                 <IconButton
                     id="load"
@@ -480,9 +523,78 @@ fn App() -> impl IntoView {
                     empty="Load a configuration and run it to see the actors talk, or load the log of a past run."
                 />
             </main>
+            <LogBar log=shown.log />
         </div>
         <Show when=move || show_properties.get()>
             <Properties settings=settings loaded=loaded defaults=defaults open=show_properties />
         </Show>
+    }
+}
+
+/// How the run on screen stands: where its game is, and the time left.
+#[component]
+fn Status(progress: RwSignal<Progress>, starting: RwSignal<bool>) -> impl IntoView {
+    let clock = RwSignal::new(now());
+    if let Ok(ticks) = set_interval_with_handle(
+        move || clock.set(now()),
+        // Often enough that no second is skipped.
+        Duration::from_millis(250),
+    ) {
+        on_cleanup(move || ticks.clear());
+    }
+    let text = Memo::new(move |_| match starting.get() {
+        true => "Starting…".to_owned(),
+        false => progress.with(Progress::text),
+    });
+    let left = Memo::new(move |_| {
+        if starting.get() {
+            return None;
+        }
+        // The clock may be a tick behind what has just begun.
+        clock.track();
+        progress.with(|progress| progress.left(now()))
+    });
+    view! {
+        <span class="status">
+            <span role="status">{text}</span>
+            {move || left.get().map(|left| view! { " · " <span role="timer">{left}</span> })}
+        </span>
+    }
+}
+
+/// The bar at the bottom: the path of the log of the run on screen, to
+/// select or to copy with its button.
+#[component]
+fn LogBar(log: RwSignal<Option<String>>) -> impl IntoView {
+    let path = NodeRef::<leptos::html::Code>::new();
+    let copied = RwSignal::new(false);
+    Effect::new(move || {
+        log.track();
+        copied.set(false);
+    });
+    let copy = move || {
+        if let Some(path) = path.get_untracked()
+            && keyboard::copy(&path)
+        {
+            copied.set(true);
+            set_timeout(move || copied.set(false), Duration::from_secs(2));
+        }
+    };
+    view! {
+        <footer class="log">
+            {move || match log.get() {
+                Some(log) => view! { "Log: " <code node_ref=path>{log}</code> }.into_any(),
+                None => "No log yet".into_any(),
+            }}
+            <Show when=move || log.with(Option::is_some)>
+                <IconButton
+                    id="copy-log"
+                    icon=Signal::derive(move || if copied.get() { icons::COPIED } else { icons::COPY })
+                    label=Signal::derive(move || if copied.get() { "Copied" } else { "Copy the log's path" })
+                    tooltip=Signal::derive(move || if copied.get() { "Copied" } else { "Copy the log's path" })
+                    on_click=copy
+                />
+            </Show>
+        </footer>
     }
 }

@@ -21,7 +21,7 @@ html, body {
 }
 
 .toolbar .spacer { flex: 1; }
-.config-name { color: var(--rc-muted, GrayText); }
+.status { color: var(--rc-muted, GrayText); font-variant-numeric: tabular-nums; }
 
 button, .button {
   font: inherit;
@@ -41,6 +41,20 @@ button.icon { border: none; font-size: 1.2rem; padding: 0.2rem 0.4rem; }
 
 /* The transcript fills its container, so give it the rest of the height. */
 .chat { flex: 1; min-height: 0; }
+
+.log {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 1.8rem;
+  padding: 0.15rem 1rem;
+  border-top: 1px solid color-mix(in srgb, currentColor 15%, transparent);
+  color: var(--rc-muted, GrayText);
+  font-size: 0.8rem;
+}
+/* The whole path, however long, and only the path when it is clicked. */
+.log code { overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
+.log button.icon { display: inline-flex; font-size: 1rem; }
 
 .backdrop {
   position: fixed;

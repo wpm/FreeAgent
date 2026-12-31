@@ -10,8 +10,10 @@ mod event;
 mod message;
 mod players;
 pub mod social;
+mod status;
 
 pub use config::{ActorConfig, ActorSettings, BuiltIn, Config};
 pub use event::Event;
 pub use message::Message;
 pub use players::{Block, Blocks, Dealt, PlayersConfig};
+pub use status::Status;

@@ -31,6 +31,18 @@ pub fn press(selector: &str) {
     }
 }
 
+/// Selects what `node` says and puts it on the clipboard. Returns whether
+/// it is there; if not, it is still selected, for the reader to copy.
+///
+/// This is the old way to copy, which the browser allows in answer to any
+/// click or key. The new one needs a permission some webviews never give.
+pub fn copy(node: &web_sys::Node) -> bool {
+    let selection = web_sys::window().and_then(|w| w.get_selection().ok()?);
+    let selected = selection.is_some_and(|s| s.select_all_children(node).is_ok());
+    let page = document().and_then(|d| d.dyn_into::<web_sys::HtmlDocument>().ok());
+    selected && page.is_some_and(|page| page.exec_command("copy").unwrap_or(false))
+}
+
 /// The element that has the focus.
 pub fn focused() -> Option<HtmlElement> {
     document()?.active_element()?.dyn_into().ok()

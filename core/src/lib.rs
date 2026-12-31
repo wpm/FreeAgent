@@ -86,7 +86,7 @@ pub use actor::{Actor, Context, to};
 pub use episode::{ActorSpec, Episode};
 pub use free_agent_types::{
     ActorConfig, ActorSettings, Block, Blocks, BuiltIn, Config, Dealt, Event, Message,
-    PlayersConfig,
+    PlayersConfig, Status,
 };
 pub use log::LoggedRun;
 pub use players::{Deal, NoRoles, Players, Role};

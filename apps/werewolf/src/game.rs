@@ -42,7 +42,8 @@
 //! environment logs these facts: `seed`, `phase`, `finding` (what a seer
 //! learned), `tie` (what was chosen at random, and from what), `death`, and
 //! at the end `outcome`, with the side that won and who was alive. It says
-//! nothing of how well anyone played.
+//! nothing of how well anyone played. With each `phase` is a [`Status`],
+//! for a front end to show.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -53,7 +54,7 @@ use async_trait::async_trait;
 use free_agent::social::{
     Ballot, Choice, Closed, Discussion, Heard, Options, Reveal, SETTLE, Table, all_agree, most,
 };
-use free_agent::{Actor, ActorSpec, Context, Deal, Message};
+use free_agent::{Actor, ActorSpec, Context, Deal, Message, Status};
 use rand::rngs::StdRng;
 use rand::seq::IndexedRandom;
 use rand::{Rng, SeedableRng};
@@ -246,7 +247,8 @@ impl Night {
     /// The first night, or the night after a day.
     fn fall(state: &mut State, settings: &Settings, ctx: &Context) -> anyhow::Result<Self> {
         state.round += 1;
-        ctx.log(json!({ "phase": { "night": state.round } }));
+        let status = Status::new(words::status(state.round, "Night"), settings.night);
+        ctx.log(json!({ "phase": { "night": state.round }, "status": status }));
         state
             .table
             .announce(words::night(state.round, settings.night));
@@ -377,7 +379,8 @@ impl Night {
 impl Day {
     /// The day after a night.
     fn dawn(state: &mut State, settings: &Settings, ctx: &Context) -> anyhow::Result<Self> {
-        ctx.log(json!({ "phase": { "day": state.round } }));
+        let status = Status::new(words::status(state.round, "Day"), settings.day);
+        ctx.log(json!({ "phase": { "day": state.round }, "status": status }));
         state.table.announce(words::day(state.round, settings.day));
         let alive = state.alive.clone();
         let talk = Discussion::among("village", alive.clone());

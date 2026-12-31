@@ -33,7 +33,7 @@ use anyhow::Context as _;
 use free_agent::{Config, Event};
 use serde::Serialize;
 use tauri::menu::{IsMenuItem, Menu, MenuItem, MenuItemKind, PredefinedMenuItem, Submenu};
-use tauri::{AppHandle, Emitter, Manager, RunEvent, State, Wry};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WebviewWindow, Wry};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogResult};
 
 use files::{Loaded, Opened, Source};
@@ -42,6 +42,9 @@ use saved::Saved;
 
 /// Each event of the running episode, as an [`Event`].
 const EVENT: &str = "episode-event";
+/// The running episode has begun, with its log's path. It comes just before
+/// the episode's first [`EVENT`].
+const LOGGING: &str = "episode-log";
 /// The episode has stopped, with a [`Finished`].
 const FINISHED: &str = "episode-finished";
 /// The reader chose Load… from the menu, or pressed its shortcut. The
@@ -394,6 +397,7 @@ fn run(
                 let state = events.state::<AppState>();
                 *state.log.lock().unwrap() = Some(started_log.clone());
                 state.keep();
+                let _ = events.emit(LOGGING, &started_log);
             }
             let _ = events.emit(EVENT, event);
         },
@@ -420,6 +424,12 @@ fn stop(state: State<'_, AppState>) {
     if let Some(running) = state.running.lock().unwrap().as_mut() {
         running.stop();
     }
+}
+
+/// Puts `title` in the window's title bar.
+#[tauri::command]
+fn set_title(window: WebviewWindow, title: &str) -> Result<(), String> {
+    window.set_title(title).map_err(|e| e.to_string())
 }
 
 /// The folder in the reader's documents for what they open and keep.
@@ -534,6 +544,7 @@ fn main() {
             save_config,
             run,
             stop,
+            set_title,
             models::endpoints,
             models::models,
             models::default_model,
