@@ -119,6 +119,8 @@ flowchart LR
   T --> LOG[("JSONL log")]
 ```
 
+A released app looks for a newer release when it starts, and offers to install it. On Linux only the AppImage does; a `.deb` or `.rpm` is updated by its package manager. An app built from this repository never looks.
+
 ### Choosing a model
 
 The `model-discovery` crate is the part of a model picker below the UI: OpenAI-compatible endpoints (a built-in set plus your own), each one's model list (cached, refreshed in the background, with health), and remembered choices. See [docs/models.md](docs/models.md).
